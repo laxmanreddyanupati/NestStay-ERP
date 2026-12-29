@@ -931,6 +931,37 @@
           }
         }
       },
+      "Npgsql/10.0.0": {
+        "type": "package",
+        "compile": {
+          "lib/net10.0/Npgsql.dll": {
+            "related": ".xml"
+          }
+        },
+        "runtime": {
+          "lib/net10.0/Npgsql.dll": {
+            "related": ".xml"
+          }
+        }
+      },
+      "Npgsql.EntityFrameworkCore.PostgreSQL/10.0.0": {
+        "type": "package",
+        "dependencies": {
+          "Microsoft.EntityFrameworkCore": "[10.0.0, 11.0.0)",
+          "Microsoft.EntityFrameworkCore.Relational": "[10.0.0, 11.0.0)",
+          "Npgsql": "10.0.0"
+        },
+        "compile": {
+          "lib/net10.0/Npgsql.EntityFrameworkCore.PostgreSQL.dll": {
+            "related": ".xml"
+          }
+        },
+        "runtime": {
+          "lib/net10.0/Npgsql.EntityFrameworkCore.PostgreSQL.dll": {
+            "related": ".xml"
+          }
+        }
+      },
       "Swashbuckle.AspNetCore/10.0.1": {
         "type": "package",
         "dependencies": {
@@ -1263,6 +1294,7 @@
           "Microsoft.EntityFrameworkCore.SqlServer": "10.0.0",
           "NestStay.Application": "1.0.0",
           "NestStay.Domain": "1.0.0",
+          "Npgsql.EntityFrameworkCore.PostgreSQL": "10.0.0",
           "System.Security.Cryptography.Pkcs": "10.0.0"
         },
         "compile": {
@@ -1274,6 +1306,19 @@
         "frameworkReferences": [
           "Microsoft.AspNetCore.App"
         ]
+      },
+      "NestStay.PostgresMigrations/1.0.0": {
+        "type": "project",
+        "framework": ".NETCoreApp,Version=v10.0",
+        "dependencies": {
+          "NestStay.Infrastructure": "1.0.0"
+        },
+        "compile": {
+          "bin/placeholder/NestStay.PostgresMigrations.dll": {}
+        },
+        "runtime": {
+          "bin/placeholder/NestStay.PostgresMigrations.dll": {}
+        }
       }
     }
   },
@@ -3328,6 +3373,40 @@
         "packageIcon.png"
       ]
     },
+    "Npgsql/10.0.0": {
+      "sha512": "xZAYhPOU2rUIFpV48xsqhCx9vXs6Y+0jX2LCoSEfDFYMw9jtAOUk3iQsCnDLrFIv9NT3JGMihn7nnuZsPKqJmA==",
+      "type": "package",
+      "path": "npgsql/10.0.0",
+      "files": [
+        ".nupkg.metadata",
+        ".signature.p7s",
+        "README.md",
+        "lib/net10.0/Npgsql.dll",
+        "lib/net10.0/Npgsql.xml",
+        "lib/net8.0/Npgsql.dll",
+        "lib/net8.0/Npgsql.xml",
+        "lib/net9.0/Npgsql.dll",
+        "lib/net9.0/Npgsql.xml",
+        "npgsql.10.0.0.nupkg.sha512",
+        "npgsql.nuspec",
+        "postgresql.png"
+      ]
+    },
+    "Npgsql.EntityFrameworkCore.PostgreSQL/10.0.0": {
+      "sha512": "E2+uSWxSB8LdsUVwPaqRWOcGOP92biry2JEwc0KJMdLJF+aZdczeIdEXVwEyv4nSVMQJH0o8tLhyAMiR6VF0lw==",
+      "type": "package",
+      "path": "npgsql.entityframeworkcore.postgresql/10.0.0",
+      "files": [
+        ".nupkg.metadata",
+        ".signature.p7s",
+        "README.md",
+        "lib/net10.0/Npgsql.EntityFrameworkCore.PostgreSQL.dll",
+        "lib/net10.0/Npgsql.EntityFrameworkCore.PostgreSQL.xml",
+        "npgsql.entityframeworkcore.postgresql.10.0.0.nupkg.sha512",
+        "npgsql.entityframeworkcore.postgresql.nuspec",
+        "postgresql.png"
+      ]
+    },
     "Swashbuckle.AspNetCore/10.0.1": {
       "sha512": "177+JNAV5TNvy8gLCdrcWBY9n2jdkxiHQDY4vhaExeqUpKrOqDatCcm/kW3kze60GqfnZ2NobD/IKiAPOL+CEw==",
       "type": "package",
@@ -3780,6 +3859,11 @@
       "type": "project",
       "path": "../NestStay.Infrastructure/NestStay.Infrastructure.csproj",
       "msbuildProject": "../NestStay.Infrastructure/NestStay.Infrastructure.csproj"
+    },
+    "NestStay.PostgresMigrations/1.0.0": {
+      "type": "project",
+      "path": "../NestStay.PostgresMigrations/NestStay.PostgresMigrations.csproj",
+      "msbuildProject": "../NestStay.PostgresMigrations/NestStay.PostgresMigrations.csproj"
     }
   },
   "projectFileDependencyGroups": {
@@ -3790,6 +3874,7 @@
       "Microsoft.EntityFrameworkCore.Design >= 10.0.*",
       "NestStay.Application >= 1.0.0",
       "NestStay.Infrastructure >= 1.0.0",
+      "NestStay.PostgresMigrations >= 1.0.0",
       "Swashbuckle.AspNetCore >= 10.0.1",
       "System.Security.Cryptography.Pkcs >= 10.0.*"
     ]
@@ -3825,6 +3910,9 @@
             },
             "C:\\Users\\Ram Laxman\\OneDrive\\Desktop\\easymanager\\src\\NestStay.Infrastructure\\NestStay.Infrastructure.csproj": {
               "projectPath": "C:\\Users\\Ram Laxman\\OneDrive\\Desktop\\easymanager\\src\\NestStay.Infrastructure\\NestStay.Infrastructure.csproj"
+            },
+            "C:\\Users\\Ram Laxman\\OneDrive\\Desktop\\easymanager\\src\\NestStay.PostgresMigrations\\NestStay.PostgresMigrations.csproj": {
+              "projectPath": "C:\\Users\\Ram Laxman\\OneDrive\\Desktop\\easymanager\\src\\NestStay.PostgresMigrations\\NestStay.PostgresMigrations.csproj"
             }
           }
         }

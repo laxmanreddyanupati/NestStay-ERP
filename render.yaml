@@ -9,6 +9,8 @@ services:
     envVars:
       - key: ASPNETCORE_ENVIRONMENT
         value: Production
+      - key: Database__Provider
+        value: PostgreSQL
       - key: Jwt__Key
         generateValue: true
       - key: ConnectionStrings__Default

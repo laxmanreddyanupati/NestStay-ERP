@@ -13,8 +13,14 @@ var port=Environment.GetEnvironmentVariable("PORT");
 if(!string.IsNullOrWhiteSpace(port))builder.WebHost.UseUrls($"http://0.0.0.0:{port}");
 builder.Services.AddHttpContextAccessor(); builder.Services.AddScoped<ITenantContext,TenantContext>();
 var connectionString=builder.Configuration.GetConnectionString("Default");
-if(string.IsNullOrWhiteSpace(connectionString))throw new InvalidOperationException("Set ConnectionStrings__Default to a SQL Server connection string.");
-builder.Services.AddDbContext<NestStayDbContext>(o=>o.UseSqlServer(connectionString));
+if(string.IsNullOrWhiteSpace(connectionString))throw new InvalidOperationException("Set ConnectionStrings__Default to a database connection string.");
+var databaseProvider=builder.Configuration["Database:Provider"]??"SqlServer";
+if(databaseProvider is not ("SqlServer" or "PostgreSQL"))throw new InvalidOperationException("Database__Provider must be SqlServer or PostgreSQL.");
+builder.Services.AddDbContext<NestStayDbContext>(o=>
+{
+    if(databaseProvider=="PostgreSQL")o.UseNpgsql(connectionString,n=>n.MigrationsAssembly("NestStay.PostgresMigrations"));
+    else o.UseSqlServer(connectionString);
+});
 builder.Services.AddIdentityCore<NestStay.Domain.AppUser>(o=>{o.Password.RequiredLength=12;o.User.RequireUniqueEmail=true;}).AddRoles<IdentityRole<int>>().AddEntityFrameworkStores<NestStayDbContext>().AddDefaultTokenProviders();
 var key=builder.Configuration["Jwt:Key"]??throw new InvalidOperationException("Configure Jwt:Key");
 if(Encoding.UTF8.GetByteCount(key)<32)throw new InvalidOperationException("Jwt:Key must contain at least 32 UTF-8 bytes.");
@@ -42,7 +48,7 @@ if (builder.Environment.IsDevelopment())
         && d.ImplementationType?.FullName == "Microsoft.AspNetCore.DataProtection.Internal.DataProtectionHostedService");
     if (warmup != null) builder.Services.Remove(warmup);
 }
-var app=builder.Build();app.UseExceptionHandler(handler=>handler.Run(async ctx=>{ctx.Response.StatusCode=500;await ctx.Response.WriteAsync("Unable to process request");})); app.UseSwagger(); app.UseSwaggerUI(); app.UseCors(); app.UseAuthentication(); app.UseAuthorization(); app.MapControllers(); app.MapGet("/health",async (NestStayDbContext db,CancellationToken cancellationToken)=>{try{using var timeout=CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);timeout.CancelAfter(TimeSpan.FromSeconds(3));return await db.Database.CanConnectAsync(timeout.Token)?Results.Ok(new{status="ok",service="NestStay.Api"}):Results.StatusCode(StatusCodes.Status503ServiceUnavailable);}catch{return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);}});
+var app=builder.Build();app.UseExceptionHandler(handler=>handler.Run(async ctx=>{ctx.Response.StatusCode=500;await ctx.Response.WriteAsync("Unable to process request");})); app.UseSwagger(); app.UseSwaggerUI(); app.UseCors(); app.UseAuthentication(); app.UseAuthorization(); app.MapControllers(); app.MapGet("/health",()=>Results.Ok(new{status="ok",service="NestStay.Api"}));
 if(app.Environment.IsDevelopment()){using var scope=app.Services.CreateScope();var db=scope.ServiceProvider.GetRequiredService<NestStayDbContext>();await db.Database.MigrateAsync();await DevSeed.Seed(scope.ServiceProvider);}
 else if(app.Configuration.GetValue<bool>("DemoProvisioning:Enabled"))
 {

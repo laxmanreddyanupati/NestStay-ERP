@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("NestStay.Application")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Release")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+1b54bf64cbcf90ed4184caf6910f5b53b2870074")]
 [assembly: System.Reflection.AssemblyProductAttribute("NestStay.Application")]
 [assembly: System.Reflection.AssemblyTitleAttribute("NestStay.Application")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

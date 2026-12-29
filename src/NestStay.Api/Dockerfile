@@ -7,6 +7,7 @@ RUN dotnet restore src/NestStay.Api/NestStay.Api.csproj
 RUN dotnet publish src/NestStay.Api/NestStay.Api.csproj \
     --configuration Release \
     --no-restore \
+    -p:UseAppHost=false \
     --output /app/publish
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime

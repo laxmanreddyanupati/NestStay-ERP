@@ -481,3 +481,8 @@ C:\Users\Ram Laxman\OneDrive\Desktop\easymanager\tests\NestStay.Tests\obj\Releas
 C:\Users\Ram Laxman\OneDrive\Desktop\easymanager\tests\NestStay.Tests\obj\Release\net10.0\NestStay.Tests.pdb
 C:\Users\Ram Laxman\OneDrive\Desktop\easymanager\tests\NestStay.Tests\obj\Release\net10.0\NestStay.Tests.genruntimeconfig.cache
 C:\Users\Ram Laxman\OneDrive\Desktop\easymanager\tests\NestStay.Tests\obj\Release\net10.0\ref\NestStay.Tests.dll
+C:\Users\Ram Laxman\OneDrive\Desktop\easymanager\tests\NestStay.Tests\bin\Release\net10.0\Npgsql.dll
+C:\Users\Ram Laxman\OneDrive\Desktop\easymanager\tests\NestStay.Tests\bin\Release\net10.0\Npgsql.EntityFrameworkCore.PostgreSQL.dll
+C:\Users\Ram Laxman\OneDrive\Desktop\easymanager\tests\NestStay.Tests\bin\Release\net10.0\NestStay.PostgresMigrations.dll
+C:\Users\Ram Laxman\OneDrive\Desktop\easymanager\tests\NestStay.Tests\bin\Release\net10.0\NestStay.PostgresMigrations.pdb
+C:\Users\Ram Laxman\OneDrive\Desktop\easymanager\tests\NestStay.Tests\obj\Release\net10.0\NestStay.Tests.sourcelink.json

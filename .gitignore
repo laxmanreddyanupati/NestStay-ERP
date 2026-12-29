@@ -1,0 +1,15 @@
+.env
+.env.*
+!.env.example
+**/bin/
+**/obj/
+node_modules/
+dist/
+test-results/
+test-results-final/
+playwright-report/
+coverage/
+*.log
+*.db
+*.sqlite
+*.sqlite3

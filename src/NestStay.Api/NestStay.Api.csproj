@@ -19,6 +19,7 @@
   <ItemGroup>
     <ProjectReference Include="..\NestStay.Application\NestStay.Application.csproj" />
     <ProjectReference Include="..\NestStay.Infrastructure\NestStay.Infrastructure.csproj" />
+    <ProjectReference Include="..\NestStay.PostgresMigrations\NestStay.PostgresMigrations.csproj" />
   </ItemGroup>
 
 <ItemGroup><PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.*" /><PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.*" /></ItemGroup></Project>

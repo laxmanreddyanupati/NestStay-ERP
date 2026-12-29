@@ -177,3 +177,8 @@ C:\Users\Ram Laxman\OneDrive\Desktop\easymanager\src\NestStay.Api\obj\Release\ne
 C:\Users\Ram Laxman\OneDrive\Desktop\easymanager\src\NestStay.Api\obj\Release\net10.0\NestStay.Api.pdb
 C:\Users\Ram Laxman\OneDrive\Desktop\easymanager\src\NestStay.Api\obj\Release\net10.0\NestStay.Api.genruntimeconfig.cache
 C:\Users\Ram Laxman\OneDrive\Desktop\easymanager\src\NestStay.Api\obj\Release\net10.0\ref\NestStay.Api.dll
+C:\Users\Ram Laxman\OneDrive\Desktop\easymanager\src\NestStay.Api\bin\Release\net10.0\Npgsql.dll
+C:\Users\Ram Laxman\OneDrive\Desktop\easymanager\src\NestStay.Api\bin\Release\net10.0\Npgsql.EntityFrameworkCore.PostgreSQL.dll
+C:\Users\Ram Laxman\OneDrive\Desktop\easymanager\src\NestStay.Api\bin\Release\net10.0\NestStay.PostgresMigrations.dll
+C:\Users\Ram Laxman\OneDrive\Desktop\easymanager\src\NestStay.Api\bin\Release\net10.0\NestStay.PostgresMigrations.pdb
+C:\Users\Ram Laxman\OneDrive\Desktop\easymanager\src\NestStay.Api\obj\Release\net10.0\NestStay.Api.sourcelink.json

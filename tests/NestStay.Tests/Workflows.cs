@@ -5,11 +5,19 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Data.SqlClient;
+using Npgsql;
 using NestStay.Domain;
 using NestStay.Infrastructure;
 public class SqlFixture:WebApplicationFactory<Program>{
  readonly string name="NestStay_Tests_"+Guid.NewGuid().ToString("N");
  protected override void ConfigureWebHost(IWebHostBuilder b){
+ if(Environment.GetEnvironmentVariable("NESTSTAY_TEST_PROVIDER")=="PostgreSQL"){
+  var pg=new NpgsqlConnectionStringBuilder(Environment.GetEnvironmentVariable("NESTSTAY_TEST_CONNECTION")??throw new Exception("Supply disposable local PostgreSQL connection"));
+  if(pg.Host is not ("localhost" or "127.0.0.1"))throw new Exception("Local PostgreSQL required for integration tests");
+  pg.Database=name.ToLowerInvariant();
+  b.UseEnvironment("Development").UseSetting("Database:Provider","PostgreSQL").UseSetting("ConnectionStrings:Default",pg.ConnectionString);
+  return;
+ }
  var sql=new SqlConnectionStringBuilder(Environment.GetEnvironmentVariable("ConnectionStrings__Default")??throw new Exception("Supply local SQL Server connection"));
  if(!new[]{"localhost,1433","localhost"}.Contains(sql.DataSource,StringComparer.OrdinalIgnoreCase))throw new Exception("Local SQL Server required");
  sql.InitialCatalog=name;

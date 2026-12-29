@@ -4,6 +4,7 @@
     <Project Path="src/NestStay.Application/NestStay.Application.csproj" />
     <Project Path="src/NestStay.Domain/NestStay.Domain.csproj" />
     <Project Path="src/NestStay.Infrastructure/NestStay.Infrastructure.csproj" />
+    <Project Path="src/NestStay.PostgresMigrations/NestStay.PostgresMigrations.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/NestStay.Tests/NestStay.Tests.csproj" />

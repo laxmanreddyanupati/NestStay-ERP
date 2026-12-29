@@ -2,5 +2,6 @@
   "NestStay.Api, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null": "C:\\Users\\Ram Laxman\\OneDrive\\Desktop\\easymanager\\src\\NestStay.Api",
   "NestStay.Application, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null": "C:\\Users\\Ram Laxman\\OneDrive\\Desktop\\easymanager\\src\\NestStay.Application",
   "NestStay.Domain, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null": "C:\\Users\\Ram Laxman\\OneDrive\\Desktop\\easymanager\\src\\NestStay.Domain",
-  "NestStay.Infrastructure, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null": "C:\\Users\\Ram Laxman\\OneDrive\\Desktop\\easymanager\\src\\NestStay.Infrastructure"
+  "NestStay.Infrastructure, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null": "C:\\Users\\Ram Laxman\\OneDrive\\Desktop\\easymanager\\src\\NestStay.Infrastructure",
+  "NestStay.PostgresMigrations, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null": "C:\\Users\\Ram Laxman\\OneDrive\\Desktop\\easymanager\\src\\NestStay.PostgresMigrations"
 }
