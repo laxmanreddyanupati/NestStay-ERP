@@ -1,0 +1,30 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
+using NestStay.Application;
+using NestStay.Domain;
+
+namespace NestStay.Infrastructure;
+public sealed class NestStayDbContext(DbContextOptions<NestStayDbContext> options, ITenantContext tenant) : IdentityDbContext<AppUser,IdentityRole<int>,int,IdentityUserClaim<int>,IdentityUserRole<int>,IdentityUserLogin<int>,IdentityRoleClaim<int>,IdentityUserToken<int>>(options)
+{
+    public DbSet<Tenant> Tenants => Set<Tenant>(); public DbSet<DepositEntry> Ledger => Set<DepositEntry>(); public DbSet<Property> Properties => Set<Property>(); public DbSet<Room> Rooms => Set<Room>(); public DbSet<Resident> Residents => Set<Resident>(); public DbSet<Invoice> Invoices => Set<Invoice>(); public DbSet<Payment> Payments => Set<Payment>(); public DbSet<OperationalRecord> Records => Set<OperationalRecord>(); public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>(); public DbSet<AuditEntry> AuditEntries => Set<AuditEntry>();
+    protected override void OnModelCreating(ModelBuilder b)
+    {
+        base.OnModelCreating(b);
+ b.Entity<DepositEntry>().HasQueryFilter(x=>x.TenantId==tenant.TenantId);
+ b.Entity<DepositEntry>().HasOne<Resident>().WithMany().HasForeignKey(x=>x.ResidentId).OnDelete(DeleteBehavior.Restrict);
+ b.Entity<DepositEntry>().Property(x=>x.Amount).HasPrecision(18,2);
+ b.Entity<Resident>().Property(x=>x.ApplyRent).HasPrecision(18,2);
+ b.Entity<Resident>().Property(x=>x.Damage).HasPrecision(18,2);
+ b.Entity<RefreshToken>().Property(x=>x.RevokedAt).IsConcurrencyToken();
+  b.Ignore<IdentityPasskeyData>();
+        b.Entity<Room>().Property(x=>x.Rent).HasPrecision(18,2); b.Entity<Resident>().Property(x=>x.Rent).HasPrecision(18,2); b.Entity<Resident>().Property(x=>x.Deposit).HasPrecision(18,2); b.Entity<Resident>().Property(x=>x.Refund).HasPrecision(18,2); b.Entity<Invoice>().Property(x=>x.Amount).HasPrecision(18,2); b.Entity<Payment>().Property(x=>x.Amount).HasPrecision(18,2);
+        b.Entity<Tenant>().HasIndex(x=>x.Slug).IsUnique(); b.Entity<AppUser>().HasIndex(x=>new{x.TenantId,x.Email}).IsUnique(); b.Entity<Property>().HasIndex(x=>new{x.TenantId,x.Name}).IsUnique(); b.Entity<Room>().HasIndex(x=>new{x.TenantId,x.PropertyId,x.Number}).IsUnique(); b.Entity<Invoice>().HasIndex(x=>new{x.TenantId,x.ResidentId,x.Month}).IsUnique(); b.Entity<Resident>().HasIndex(x=>new{x.TenantId,x.RoomId,x.Bed}).IsUnique().HasFilter("[Status] = 'Active' AND [RoomId] IS NOT NULL AND [Bed] IS NOT NULL");
+        b.Entity<AppUser>().HasOne(x=>x.Resident).WithOne(x=>x.User).HasForeignKey<AppUser>(x=>x.ResidentId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<Property>().HasQueryFilter(x=>x.TenantId==tenant.TenantId); b.Entity<Room>().HasQueryFilter(x=>x.TenantId==tenant.TenantId); b.Entity<Resident>().HasQueryFilter(x=>x.TenantId==tenant.TenantId); b.Entity<Invoice>().HasQueryFilter(x=>x.TenantId==tenant.TenantId); b.Entity<Payment>().HasQueryFilter(x=>x.TenantId==tenant.TenantId); b.Entity<OperationalRecord>().HasQueryFilter(x=>x.TenantId==tenant.TenantId); b.Entity<AuditEntry>().HasQueryFilter(x=>x.TenantId==tenant.TenantId);
+        foreach(var entity in b.Model.GetEntityTypes().Where(x=>typeof(TenantEntity).IsAssignableFrom(x.ClrType))) entity.FindProperty(nameof(TenantEntity.CreatedAt))!.SetDefaultValueSql("SYSUTCDATETIME()");
+    }
+    public override int SaveChanges(){ApplyTenant();return base.SaveChanges();} public override Task<int> SaveChangesAsync(CancellationToken ct=default){ApplyTenant();return base.SaveChangesAsync(ct);} void ApplyTenant(){foreach(var e in ChangeTracker.Entries<TenantEntity>().Where(x=>x.State==EntityState.Added)){if(tenant.TenantId>0)e.Entity.TenantId=tenant.TenantId;if(e.Entity.TenantId==0)throw new InvalidOperationException("Tenant context is required.");}}
+}
+public sealed class TenantContext(IHttpContextAccessor accessor) : ITenantContext { public int TenantId=>int.TryParse(accessor.HttpContext?.User.FindFirst("tenant_id")?.Value,out var id)?id:0; public int UserId=>int.TryParse(accessor.HttpContext?.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value,out var id)?id:0; public string Role=>accessor.HttpContext?.User.FindFirst("role")?.Value??""; }

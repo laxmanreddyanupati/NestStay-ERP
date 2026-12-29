@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/NestStay.Api/NestStay.Api.csproj" />
+    <Project Path="src/NestStay.Application/NestStay.Application.csproj" />
+    <Project Path="src/NestStay.Domain/NestStay.Domain.csproj" />
+    <Project Path="src/NestStay.Infrastructure/NestStay.Infrastructure.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/NestStay.Tests/NestStay.Tests.csproj" />
+  </Folder>
+</Solution>

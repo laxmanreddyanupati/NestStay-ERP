@@ -1,0 +1,99 @@
+﻿export type DashboardData = {
+  properties: number;
+  rooms: number;
+  beds: number;
+  occupied: number;
+  available: number;
+  occupancy: number;
+  activeResidents: number;
+  monthlyCollections: number;
+  pendingDues: number;
+  propertiesList: Array<{
+    id: number;
+    name: string;
+    location: string;
+    rooms: number;
+    beds: number;
+    occupied: number;
+  }>;
+};
+const base = import.meta.env.VITE_API_URL ?? "http://localhost:5050";
+export async function login(email: string, password: string) {
+  const r = await fetch(`${base}/api/auth/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email, password }),
+  });
+  if (!r.ok) throw new Error(r.status === 401 ? "Check your email and password. If you changed your temporary password, use your new password." : `Login service returned HTTP ${r.status}.`);
+  const data = await r.json();
+  sessionStorage.setItem("neststay_token", data.accessToken);
+  sessionStorage.setItem("neststay_refresh", data.refreshToken);
+  return data;
+}
+
+let renewal: Promise<void> | undefined;
+async function rotate(){
+  const refreshToken=sessionStorage.getItem("neststay_refresh");
+  if(!refreshToken)return;
+  const r=await fetch(base+"/api/auth/refresh",{
+    method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({refreshToken})
+  });
+  if(r.status===401)return;
+  if(!r.ok)throw Error("Session renewal failed");
+  const data=await r.json();
+  if(sessionStorage.getItem("neststay_refresh")===refreshToken){
+    sessionStorage.setItem("neststay_token",data.accessToken);
+    sessionStorage.setItem("neststay_refresh",data.refreshToken);
+  }
+}
+export function clearSession(){
+  sessionStorage.removeItem("neststay_token");
+  sessionStorage.removeItem("neststay_refresh");
+  localStorage.removeItem("neststay_token");
+}
+export async function changePassword(currentPassword:string,newPassword:string){
+  await request("auth/change-password","POST",{currentPassword,newPassword});
+}
+export async function request<T = unknown>(
+  path: string,
+  method = "GET",
+  body?: unknown,
+  retry=true,
+): Promise<T> {
+  const token=sessionStorage.getItem("neststay_token");
+  if(path==="auth/logout")body={refreshToken:sessionStorage.getItem("neststay_refresh")};
+  const r = await fetch(base + "/api/" + path, {
+    method,
+    headers: {
+      Authorization: "Bearer " + token,
+      ...(body ? { "Content-Type": "application/json" } : {}),
+    },
+    body: JSON.stringify(body),
+  });
+  if (r.status === 401) {
+    if(retry){
+      if(token===sessionStorage.getItem("neststay_token"))
+        await (renewal??=rotate().finally(()=>{renewal=undefined}));
+      if(sessionStorage.getItem("neststay_token")&&token!==sessionStorage.getItem("neststay_token"))
+        return request<T>(path,method,body,false);
+    }
+    clearSession();
+    location.reload();
+  }
+  const raw = await r.text();
+  let value;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    value = raw;
+  }
+  if (!r.ok)
+    throw new Error(
+      value?.errors
+        ? Object.values(value.errors).flat().join(" ")
+        : value?.message ||
+            value?.title ||
+            String(value || "Request failed " + r.status).slice(0, 250),
+    );
+  return value;
+}

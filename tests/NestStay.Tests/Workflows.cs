@@ -1,0 +1,138 @@
+using System.Net.Http.Json;
+using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.Data.SqlClient;
+using NestStay.Domain;
+using NestStay.Infrastructure;
+public class SqlFixture:WebApplicationFactory<Program>{
+ readonly string name="NestStay_Tests_"+Guid.NewGuid().ToString("N");
+ protected override void ConfigureWebHost(IWebHostBuilder b){
+ var sql=new SqlConnectionStringBuilder(Environment.GetEnvironmentVariable("ConnectionStrings__Default")??throw new Exception("Supply local SQL Server connection"));
+ if(!new[]{"localhost,1433","localhost"}.Contains(sql.DataSource,StringComparer.OrdinalIgnoreCase))throw new Exception("Local SQL Server required");
+ sql.InitialCatalog=name;
+ b.UseEnvironment("Development").UseSetting("ConnectionStrings:Default",sql.ConnectionString);
+ }
+}
+public class Workflows(SqlFixture api):IClassFixture<SqlFixture>{
+ HttpClient client=api.CreateClient();
+ static string today=>DateTime.UtcNow.AddMinutes(330).ToString("yyyy-MM-dd");
+ async Task<JsonNode> Call(string path,object? body=null,int code=200,string? method=null){
+ var res=await client.SendAsync(new HttpRequestMessage(new HttpMethod(method??(body==null?"GET":"POST")),"/api/"+path){Content=body==null?null:JsonContent.Create(body)});
+ Assert.True((int)res.StatusCode==code,$"{path} expected {code} got {res.StatusCode}");
+ return code>=400||code==204?new JsonObject():JsonNode.Parse(await res.Content.ReadAsStringAsync())!;
+ }
+ async Task<string> Login(string email="owner@neststay.local"){
+ var j=await Call("auth/login",new{email,password="NestStay@123"});
+ client.DefaultRequestHeaders.Authorization=new("Bearer",j["accessToken"]!.ToString());
+ return j["refreshToken"]!.ToString();
+ }
+ [Fact]public async Task ResidentPortal(){
+ var auth=await Call("auth/login",new{email="resident@neststay.local",password="Resident@123"});
+ Assert.Equal("Resident",auth["user"]!["role"]!.ToString());
+ client.DefaultRequestHeaders.Authorization=new("Bearer",auth["accessToken"]!.ToString());
+ var me=await Call("auth/me");Assert.True((bool)me["mustChangePassword"]!);
+ await Call("resident/dashboard",null,404);
+ await Call("auth/change-password",new{currentPassword="Resident@123",newPassword="ResidentChanged@123"},204);
+ await Call("resident/dashboard");await Call("dashboard",null,403);await Call("residents",null,403);await Call("admin/audit",null,403);
+ var complaint=await Call("resident/requests/complaints",new{data=new{subject="Tap leak",priority="High",details="Bathroom"}},201);
+ Assert.Equal("complaints",(await Call("resident/dashboard"))["complaints"]![0]!["module"]!.ToString());
+ await Call("resident/requests/laundry",new{data=new{subject="Laundry",date=today,details="Pick up"}},201);
+ await Call("resident/requests/vacating",new{data=new{date=DateTime.UtcNow.AddDays(30).ToString("yyyy-MM-dd"),details="Moving"}},201);
+ var rooms=(await Call("resident/transfer-rooms")).AsArray();var target=rooms.First(x=>(int)x!["available"]!>0);
+ await Call("resident/transfer-requests",new{roomId=(int)target!["id"]!,bed=3,reason="Closer to office"},201);
+ var own=(await Call("resident/dashboard"))["transfers"]!.AsArray();Assert.NotEmpty(own);
+ }
+ [Fact]public async Task Anonymous()=>await Call("properties",null,401);
+ [Fact]public async Task ResidentPortalAndIsolation(){
+ var response=await client.PostAsJsonAsync("/api/auth/login",new{email="resident@neststay.local",password="Resident@123"});
+ if(response.StatusCode==System.Net.HttpStatusCode.Unauthorized)response=await client.PostAsJsonAsync("/api/auth/login",new{email="resident@neststay.local",password="ResidentChanged@123"});
+ Assert.Equal(System.Net.HttpStatusCode.OK,response.StatusCode);
+ var auth=await response.Content.ReadFromJsonAsync<JsonNode>();client.DefaultRequestHeaders.Authorization=new("Bearer",auth!["accessToken"]!.ToString());
+ Assert.Equal("Resident",(await Call("auth/me"))["role"]!.ToString());
+ await Call("dashboard",null,403);await Call("residents",null,403);await Call("admin/audit",null,403);
+ if((bool)auth["user"]!["mustChangePassword"]!)await Call("resident/dashboard",null,404);
+ }
+ [Fact]public async Task Rotation(){
+ var refreshToken=await Login();await Call("auth/me");
+ var next=await Call("auth/refresh",new{refreshToken});
+ await Call("auth/refresh",new{refreshToken},401);
+ var body=new{refreshToken=next["refreshToken"]!.ToString()};
+ await Call("auth/logout",body,204);await Call("auth/refresh",body,401);}
+ [Fact]public async Task Isolation(){
+ await Login();
+ var id=(await Call("properties",new{name="Isolation",location="Kondapur",gender="Men"},201))["id"];
+ Assert.NotEmpty((await Call("admin/audit?action=Create"))["items"]!.AsArray());
+ using var scope=api.Services.CreateScope();
+ var db=scope.ServiceProvider.GetRequiredService<NestStayDbContext>();
+ var t=new Tenant{Name="Other",Slug="other"};db.Tenants.Add(t);await db.SaveChangesAsync();
+ var users=scope.ServiceProvider.GetRequiredService<UserManager<AppUser>>();
+ foreach(var role in new[]{"Owner","Resident"}){
+ var email=role+"@other.local";
+ Assert.True((await users.CreateAsync(new AppUser{Email=email,UserName=email,TenantId=t.Id,Role=role},"NestStay@123")).Succeeded);
+ if(role=="Resident"){await Call("auth/login",new{email,password="NestStay@123"},401);continue;}
+ await Login(email);
+ Assert.Empty((await Call("admin/audit"))["items"]!.AsArray());
+ Assert.Empty((await Call("properties")).AsArray());
+ await Call("admin/properties/"+id,new{name="Wrong",location="X",gender="Men"},404,"PATCH");
+ }}
+ [Fact]public async Task Branch(){
+ await Login();
+ var p=await Call("properties",new{name="Palm",location="Madhapur",gender="Men"},201);
+ var result=await Call("admin/properties/"+p["id"],new{name="Palm 2",location="Madhapur",gender="Men"},200,"PATCH");
+ Assert.Equal("Palm 2",result["name"]!.ToString());}
+ [Fact]public async Task Stay(){
+ await Login();
+ var admission=new{name="Demo",roomId=1,bed=2,joinedOn=today,phone="9999999999",deposit=9000};
+ var id=(await Call("residents",admission,201))["id"];
+ await Call("residents",admission,409);
+ await Call($"residents/{id}/transfer",new{roomId=2,bed=2,rent=8500});
+ var due=DateTime.Parse(today).AddMonths(1).ToString("yyyy-MM-dd");
+ var bill=new{month=due[..7],dueDate=due};
+ foreach(var n in new[]{2,0})Assert.Equal(n,(int)(await Call("invoices/generate",bill))["added"]!);
+ var invoice=(await Call("invoices")).AsArray().Single(i=>i!["residentId"]!.ToString()==id!.ToString()&&i["month"]!.ToString()==today[..7]);
+ var payment=new{invoiceId=(int)invoice!["id"]!,amount=5000,method="Cash",paidOn=today};
+ await Call("payments",payment,201);await Call("payments",payment,400);
+ await Call($"residents/{id}/deposit",new{amount=5000});
+ await Call($"residents/{id}/checkout",new{checkoutDate=today,damage=500,applyRent=13000,refund=501},400);
+ var checkout=new{checkoutDate=today,damage=500,applyRent=13000,refund=500};
+ await Call($"residents/{id}/checkout",checkout);
+ await Call($"residents/{id}/checkout",checkout,404);
+ Assert.All((await Call("invoices")).AsArray().Where(i=>i!["residentId"]!.ToString()==id!.ToString()),i=>Assert.Equal(0m,(decimal)i!["balance"]!));
+ Assert.All((await Call("rooms")).AsArray().Where(r=>(int)r!["id"]! == 2),r=>Assert.Equal(0,(int)r!["occupied"]!));
+ Assert.Equal(5,(await Call("ledger")).AsArray().Count);}
+ [Fact]public async Task History(){
+ await Login();const string path="records/complaints";
+ var id=(await Call(path,new{data=new{subject="Tap",priority="High",details="Leak"}},201))["id"];
+ var url=path+"/"+id;
+ await Call(url,new{data=new{subject="Tap",priority="High",details="Leak upstairs"}},200,"PUT");
+ await Call(url,new{status="Resolved"},200,"PATCH");
+ await Call("admin/"+url,null,204,"DELETE");
+ Assert.Equal("Archived",(await Call("admin/"+url))["status"]!.ToString());
+ var filtered=await Call("admin/audit?module=complaints&action=Archive&pageSize=1");
+ Assert.Equal("Archive",filtered["items"]![0]!["action"]!.ToString());
+ var logs=(await Call("admin/audit?module=complaints&search=Ravi"))["items"]!.AsArray();
+ Assert.Equal("Archive,Status,Edit,Create",string.Join(",",logs.Select(x=>x!["action"])));
+ Assert.All(logs,x=>Assert.Equal(id!.ToString(),x!["entityId"]!.ToString()));}
+ [Theory]
+ [InlineData("menu","day=Monday|breakfast=Idli|lunch=Rice|dinner=Roti","Published")]
+ [InlineData("staff","name=Rani|role=Cook|phone=9876543210|salary=20000","Inactive")]
+ [InlineData("visitors","name=Kumar|resident=Ravi|phone=9876543210|date=TODAY","Checked out")]
+ [InlineData("housekeeping","room=101|subject=Clean|assignee=Sam|date=TODAY","In progress|Completed")]
+ [InlineData("laundry","subject=Shirts|details=Blue|date=TODAY","Collected|Delivered")]
+ [InlineData("inventory","subject=Desk|category=Furniture|quantity=2|location=101","Allocated")]
+ [InlineData("bookings","name=Ravi|phone=9876543210|property=NestStay|sharing=Double|date=TODAY","Contacted|Confirmed")]
+ public async Task Operations(string module,string values,string steps){
+ await Login();
+ var data=values.Replace("TODAY",today).Split('|').Select(pair=>pair.Split('=')).ToDictionary(a=>a[0],a=>a[1]);
+ var path="records/"+module;
+ var created=await Call(path,new{data},201);
+ path+="/"+created["id"];
+ foreach(var status in steps.Split('|')){
+ await Call(path,new{status},200,"PATCH");
+ Assert.Equal(status,(await Call("admin/"+path))["status"]!.ToString());
+ }
+ }
+}

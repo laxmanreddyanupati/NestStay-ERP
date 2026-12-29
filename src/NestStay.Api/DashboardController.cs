@@ -1,0 +1,7 @@
+using Microsoft.AspNetCore.Authorization; using Microsoft.AspNetCore.Mvc; using Microsoft.EntityFrameworkCore; using NestStay.Infrastructure;
+namespace NestStay.Api;
+[ApiController,Route("api/dashboard"),Authorize(Roles="Owner,Manager,SuperAdmin")]
+public sealed class DashboardController(NestStayDbContext db):ControllerBase
+{
+ [HttpGet] public async Task<IActionResult> Get(){var rooms=await db.Rooms.Where(x=>!x.IsArchived).Include(x=>x.Residents).Include(x=>x.Property).ToListAsync();var residents=await db.Residents.CountAsync(x=>x.Status=="Active");var capacity=rooms.Sum(x=>x.Capacity);var occupied=rooms.Sum(x=>x.Residents.Count(x=>x.Status=="Active"));var invoices=await db.Invoices.Include(x=>x.Payments).ToListAsync();return Ok(new{properties=await db.Properties.CountAsync(x=>!x.IsArchived),rooms=rooms.Count,beds=capacity,occupied,available=capacity-occupied,occupancy=capacity==0?0:Math.Round(occupied*100m/capacity,1),activeResidents=residents,monthlyCollections=invoices.SelectMany(x=>x.Payments).Where(x=>x.PaidOn.ToString("yyyy-MM")==DateTime.UtcNow.AddMinutes(330).ToString("yyyy-MM")).Sum(x=>x.Amount),pendingDues=invoices.Sum(x=>Math.Max(0,x.Amount-x.Payments.Sum(p=>p.Amount))),propertiesList=rooms.GroupBy(x=>x.Property).Select(g=>new{g.Key!.Id,g.Key.Name,g.Key.Location,rooms=g.Count(),beds=g.Sum(x=>x.Capacity),occupied=g.Sum(x=>x.Residents.Count(r=>r.Status=="Active"))})});}
+}
