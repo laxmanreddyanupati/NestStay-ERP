@@ -17,7 +17,10 @@
     occupied: number;
   }>;
 };
-const base = import.meta.env.VITE_API_URL ?? "http://localhost:5050";
+const configuredApiUrl = import.meta.env.VITE_API_URL?.trim();
+const base = configuredApiUrl
+  ? `${/^[a-z][a-z\d+.-]*:\/\//i.test(configuredApiUrl) ? "" : "https://"}${configuredApiUrl}`.replace(/\/$/, "")
+  : "http://localhost:5050";
 export async function login(email: string, password: string) {
   const r = await fetch(`${base}/api/auth/login`, {
     method: "POST",

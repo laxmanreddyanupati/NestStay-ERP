@@ -1,0 +1,33 @@
+# Source control and editor state
+.git
+.github
+.vs
+.idea
+.vscode
+
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+**/secrets.json
+**/appsettings.Development.json
+
+# Build artifacts and local dependencies
+**/bin
+**/obj
+node_modules
+dist
+coverage
+test-results
+test-results-final
+playwright-report
+screenshots
+
+# Local logs and databases
+*.log
+*.db
+*.sqlite
+*.sqlite3
+*.mdf
+*.ldf
+*.bak
