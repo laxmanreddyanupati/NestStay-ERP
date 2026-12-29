@@ -49,6 +49,10 @@ if (builder.Environment.IsDevelopment())
     if (warmup != null) builder.Services.Remove(warmup);
 }
 var app=builder.Build();app.UseExceptionHandler(handler=>handler.Run(async ctx=>{ctx.Response.StatusCode=500;await ctx.Response.WriteAsync("Unable to process request");})); app.UseSwagger(); app.UseSwaggerUI(); app.UseCors(); app.UseAuthentication(); app.UseAuthorization(); app.MapControllers(); app.MapGet("/health",()=>Results.Ok(new{status="ok",service="NestStay.Api"}));
+app.MapGet("/ready", async (NestStayDbContext db, CancellationToken cancellationToken) =>
+    await db.Database.CanConnectAsync(cancellationToken)
+        ? Results.Ok(new { status = "ready" })
+        : Results.StatusCode(StatusCodes.Status503ServiceUnavailable));
 if(app.Environment.IsDevelopment()){using var scope=app.Services.CreateScope();var db=scope.ServiceProvider.GetRequiredService<NestStayDbContext>();await db.Database.MigrateAsync();await DevSeed.Seed(scope.ServiceProvider);}
 else if(app.Configuration.GetValue<bool>("DemoProvisioning:Enabled"))
 {

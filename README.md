@@ -14,6 +14,7 @@ Connect this GitHub repository as a Render Blueprint using `render.yaml`. It def
 | `neststay-erp-web` | Static Site, Free | `npm ci && npm run build`; publish `dist`; rewrite `/*` to `/index.html` |
 
 Render provides public HTTPS URLs and injects `PORT`. The API listens on `0.0.0.0:<PORT>`. Do not set `PORT` manually. The health endpoint checks the API process without waking an idle Neon database.
+The separate `/ready` endpoint checks database connectivity and returns HTTP 503 when the API cannot connect. Use it when `/health` succeeds but login fails.
 
 ### Required Render environment variables
 
@@ -55,6 +56,12 @@ Remove-Item Env:ConnectionStrings__Default,Env:Jwt__Key,Env:ASPNETCORE_ENVIRONME
 ```
 
 Use the same direct Neon database in Render after the migration completes. Review future migrations before applying them. The two providers have separate migration histories in separate databases; never run PostgreSQL migrations against the local SQL Server database.
+
+### Login returns HTTP 500
+
+If `/health` returns 200 but login fails, check `/ready` and the API logs. PostgreSQL error `28P01` means the password in the **Render API service** connection string is rejected. The local gitignored `.env` is not uploaded to Render. In `neststay-erp-api` → **Environment**, set `ConnectionStrings__Default` to the entire working direct Neon connection value after the `=` in `.env`, including its host, database, username, password, and SSL options. Keep `Database__Provider=PostgreSQL`, save the environment, and wait for the API redeploy to finish. Check the newest API logs if `/ready` still returns 503. Never paste the connection string in a ticket, chat, log, or commit; do not reset the database to resolve an authentication error.
+
+A login with an email that does not exist should return HTTP 401 after the database connection works. This verifies the database-backed authentication path without using a real account.
 
 ## Optional cloud demo accounts
 

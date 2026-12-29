@@ -372,12 +372,34 @@ type ResidentData = Awaited<ReturnType<typeof residentSnapshot>>;
 async function residentSnapshot() {
   return await request<any>("resident/dashboard");
 }
+function pollDashboard<T>(read: () => Promise<T>, apply: (value: T) => void, fail: (error: Error) => void) {
+  let active = true;
+  let timer: number;
+  async function tick() {
+    try {
+      if (!document.hidden) {
+        const value = await read();
+        if (active) apply(value);
+      }
+    } catch (error) {
+      if (active) fail(error instanceof Error ? error : new Error("Dashboard refresh failed"));
+    } finally {
+      if (active) timer = window.setTimeout(tick, 10_000);
+    }
+  }
+  void tick();
+  return () => {
+    active = false;
+    window.clearTimeout(timer);
+  };
+}
 function ResidentPortal({ logout }: { logout: () => void }) {
   const [data, setData] = useState<ResidentData>(),
     [page, setPage] = useState("Home"),
     [error, setError] = useState(""),
     [notice, setNotice] = useState(""),
-    [mustChange, setMustChange] = useState(false);
+    [mustChange, setMustChange] = useState<boolean>(),
+    [revision, refresh] = useState(0);
   const [oldPassword, setOld] = useState(""),
     [newPassword, setNew] = useState("");
   const module = (
@@ -395,15 +417,14 @@ function ResidentPortal({ logout }: { logout: () => void }) {
     [transferRooms, setTransferRooms] = useState<any[]>([]),
     [transferRoom, setTransferRoom] = useState(""),
     [transferBed, setTransferBed] = useState("1");
-  const load = () =>
-    residentSnapshot()
-      .then(setData)
-      .catch((e) => setError(e.message));
+  useEffect(() => {
+    if (mustChange === false)
+      return pollDashboard(residentSnapshot, setData, e => setError(e.message));
+  }, [mustChange, revision]);
   useEffect(() => {
     request<{ mustChangePassword: boolean }>("auth/me")
       .then((x) => {
         setMustChange(x.mustChangePassword);
-        if (!x.mustChangePassword) void load();
       })
       .catch((e) => setError(e.message));
   }, []);
@@ -417,7 +438,6 @@ function ResidentPortal({ logout }: { logout: () => void }) {
         setNotice("Password changed successfully");
         setOld("");
         setNew("");
-        await load();
         return;
       }
       if (page === "Room Transfer Requests") {
@@ -440,7 +460,7 @@ function ResidentPortal({ logout }: { logout: () => void }) {
       setNotice("Request submitted");
       setSubject("");
       setDetails("");
-      await load();
+      refresh(value => value + 1);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Request failed");
     }
@@ -883,18 +903,8 @@ function Workspace({ logout }: { logout: () => void }) {
     };
   }, [dark]);
   useEffect(() => {
-    let live = true;
     setError("");
-    snapshot()
-      .then((d) => {
-        if (live) setData(d);
-      })
-      .catch((e) => {
-        if (live) setError(e.message);
-      });
-    return () => {
-      live = false;
-    };
+    return pollDashboard(snapshot, d => { setData(d); setError(""); }, e => setError(e.message));
   }, [revision]);
   function go(p: string, add = false) {
     setPage(p);
