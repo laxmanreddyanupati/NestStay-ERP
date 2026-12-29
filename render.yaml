@@ -27,7 +27,7 @@ services:
     staticPublishPath: ./dist
     envVars:
       - key: VITE_API_URL
-        sync: false
+        value: https://neststay-erp-api.onrender.com
     routes:
       - type: rewrite
         source: /*
