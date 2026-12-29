@@ -1769,3 +1769,20 @@ dd {
   .resident-app .welcome { margin: 14px; padding: 17px; }
   .resident-app .main > .panel, .resident-app .main > .card { margin: 14px; }
 }
+.account-links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 20px;
+}
+.login-card .account-links button {
+  border: 0;
+  background: transparent;
+  color: #18382d;
+  padding: 4px 0;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.login-card .tools { margin-bottom: 16px; }
+.login-card form small { margin: -8px 0 0; }

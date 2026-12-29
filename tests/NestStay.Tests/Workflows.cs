@@ -25,6 +25,46 @@ public class SqlFixture:WebApplicationFactory<Program>{
  }
 }
 public class Workflows(SqlFixture api):IClassFixture<SqlFixture>{
+ sealed class TestMailbox : HttpMessageHandler
+ {
+     public string Text { get; private set; } = "";
+     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+     {
+         var payload = await request.Content!.ReadFromJsonAsync<JsonObject>(ct);
+         Text = payload!["text"]!.ToString();
+         return new HttpResponseMessage(System.Net.HttpStatusCode.OK);
+     }
+ }
+
+ [Fact]
+ public async Task OwnerSignupAndEmailRecovery()
+ {
+     var mailbox = new TestMailbox();
+     using var server = api.WithWebHostBuilder(builder => builder
+         .UseSetting("Mail:ApiKey", "fake")
+         .UseSetting("Mail:From", "test@example.com")
+         .UseSetting("Cors:AllowedOrigin", "https://portal.example.com")
+         .ConfigureServices(services => services.AddHttpClient("mail").ConfigurePrimaryHttpMessageHandler(() => mailbox)));
+     using var http = server.CreateClient();
+     var email = $"signup-{Guid.NewGuid():N}@example.com";
+     var password = "Original@1234";
+     var signup = new { name = "Test Owner", workspace = "Test PG", email, password };
+     (await http.PostAsJsonAsync("/api/auth/signup", signup)).EnsureSuccessStatusCode();
+     var login = await http.PostAsJsonAsync("/api/auth/login", new { email, password });
+     var session = await login.Content.ReadFromJsonAsync<JsonObject>();
+     http.DefaultRequestHeaders.Authorization = new("Bearer", session!["accessToken"]!.ToString());
+     var dashboard = await http.GetFromJsonAsync<JsonObject>("/api/dashboard");
+     Assert.Equal(0, dashboard!["residents"]?.GetValue<int>() ?? dashboard["activeResidents"]!.GetValue<int>());
+     (await http.PostAsJsonAsync("/api/auth/forgot-password", new { email })).EnsureSuccessStatusCode();
+     var link = mailbox.Text.Split('\n').Single(line => line.StartsWith("https://portal.example.com/#reset="));
+     var query = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(new Uri(link).Fragment[1..]);
+     var reset = new { id = int.Parse(query["id"].ToString()), token = query["reset"].ToString(), password = "Updated@1234" };
+     (await http.PostAsJsonAsync("/api/auth/reset-password", reset)).EnsureSuccessStatusCode();
+     Assert.Equal(401, (int)(await http.GetAsync("/api/auth/me")).StatusCode);
+     Assert.Equal(400, (int)(await http.PostAsJsonAsync("/api/auth/reset-password", reset)).StatusCode);
+     Assert.Equal(401, (int)(await http.PostAsJsonAsync("/api/auth/login", new { email, password })).StatusCode);
+     (await http.PostAsJsonAsync("/api/auth/login", new { email, reset.password })).EnsureSuccessStatusCode();
+ }
  HttpClient client=api.CreateClient();
  static string today=>DateTime.UtcNow.AddMinutes(330).ToString("yyyy-MM-dd");
  async Task<JsonNode> Call(string path,object? body=null,int code=200,string? method=null){

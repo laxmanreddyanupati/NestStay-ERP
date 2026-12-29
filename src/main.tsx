@@ -73,7 +73,24 @@ const Icon = ({ name, size = 18 }: { name: IconName; size?: number }) => {
     </svg>
   );
 };
+const resetParams = new URLSearchParams(location.hash.slice(1));
+if (resetParams.has("reset")) {
+  clearSession();
+  history.replaceState(null, "", location.pathname + location.search);
+}
+type LoginMode = "login" | "signup" | "forgot" | "reset" | "activate";
 function Login({ onSuccess }: { onSuccess: (role: string) => void }) {
+  const [mode, setMode] = useState<LoginMode>(resetParams.has("reset") ? "reset" : "login");
+  const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState(false);
+  const titles = {
+    login: "Welcome to NestStay", signup: "Create your workspace",
+    forgot: "Forgot password?", reset: "Choose a new password", activate: "Activate resident access",
+  };
+  const actions = {
+    login: "Sign in", signup: "Sign up", forgot: "Send reset link",
+    reset: "Reset password", activate: "Continue",
+  };
   const [kind, setKind] = useState<"Owner" | "Resident">("Owner");
   const [email, setEmail] = useState(
     import.meta.env.DEV ? "owner@neststay.local" : "",
@@ -82,8 +99,16 @@ function Login({ onSuccess }: { onSuccess: (role: string) => void }) {
     import.meta.env.DEV ? "NestStay@123" : "",
   );
   const [error, setError] = useState("");
+  function switchMode(next: LoginMode, message = "") {
+    setMode(next);
+    setPassword("");
+    setError("");
+    setNotice(message);
+    resetParams.delete("reset");
+  }
   function selectLogin(next: "Owner" | "Resident") {
     setKind(next);
+    setNotice("");
     setError("");
     setEmail(import.meta.env.DEV ? (next === "Resident" ? "resident@neststay.local" : "owner@neststay.local") : "");
     setPassword(import.meta.env.DEV ? (next === "Resident" ? "Resident@123" : "NestStay@123") : "");
@@ -92,13 +117,15 @@ function Login({ onSuccess }: { onSuccess: (role: string) => void }) {
     <div className="login-screen">
       <div className="login-card">
         <span className="brand-mark">N</span>
-        <h1>Welcome to NestStay</h1>
-        <p>
+        <h1>{titles[mode]}</h1>
+        {mode === "forgot" && <p>Enter your account email to request a password reset link.</p>}
+        {mode === "activate" && <p>Use the email and temporary password from your PG owner. You’ll choose your own password next.</p>}
+        {mode === "login" && <><p>
           {kind === "Resident"
             ? "Sign in to your personal resident portal."
             : "Sign in to your Hyderabad property workspace."}
         </p>
-        <div className="tools" role="group" aria-label="Login type">
+        <div className="tools" role="group" aria-label="Login type" inert={busy}>
           <button
             type="button"
             className={kind === "Owner" ? "primary" : ""}
@@ -113,12 +140,40 @@ function Login({ onSuccess }: { onSuccess: (role: string) => void }) {
           >
             Resident Login
           </button>
-        </div>
+        </div></>}
+        {notice && <p role="status">{notice}</p>}
         <form
+          key={mode}
           onSubmit={async (e) => {
             e.preventDefault();
+            if (busy) return;
+            const fields = new FormData(e.currentTarget);
+            setBusy(true);
             setError("");
+            setNotice("");
             try {
+              if (mode === "forgot") {
+                await request("auth/forgot-password", "POST", { email: email.trim() });
+                setNotice("If an account matches, check your inbox and spam folder for a link valid for 30 minutes.");
+                return;
+              }
+              if (mode === "signup" || mode === "reset") {
+                if (fields.get("confirm") !== password) throw new Error("Passwords must match.");
+                if (mode === "signup") {
+                  await request("auth/signup", "POST", {
+                    name: fields.get("name"), workspace: fields.get("workspace"), email: email.trim(), password,
+                  });
+                  switchMode("login", "Workspace created. Sign in with your new password.");
+                } else {
+                  const account = await request<{ email: string; role: string }>("auth/reset-password", "POST", {
+                    id: Number(resetParams.get("id")), token: resetParams.get("reset"), password,
+                  });
+                  setKind(account.role === "Resident" ? "Resident" : "Owner");
+                  setEmail(account.email);
+                  switchMode("login", "Password updated. Sign in with your new password.");
+                }
+                return;
+              }
               const result = await login(email.trim(), password);
               if ((kind === "Resident") !== (result.user.role === "Resident")) {
                 clearSession();
@@ -127,10 +182,16 @@ function Login({ onSuccess }: { onSuccess: (role: string) => void }) {
               onSuccess(result.user.role);
             } catch (error) {
               setError(error instanceof TypeError ? "Cannot reach the NestStay API." : error instanceof Error ? error.message : "Sign-in failed.");
+            } finally {
+              setBusy(false);
             }
           }}
         >
-          <label>
+          {mode === "signup" && <>
+            <label>Full name<input name="name" autoComplete="name" maxLength={100} required /></label>
+            <label>PG or business name<input name="workspace" autoComplete="organization" maxLength={100} required /></label>
+          </>}
+          {mode !== "reset" && <label>
             Email
             <input
               type="email"
@@ -138,21 +199,34 @@ function Login({ onSuccess }: { onSuccess: (role: string) => void }) {
               onChange={(e) => setEmail(e.target.value)}
               required
             />
-          </label>
-          <label>
-            Password
+          </label>}
+          {mode !== "forgot" && <label>
+            {mode === "activate" ? "Temporary password" : mode === "reset" ? "New password" : "Password"}
             <input
               type="password"
+              autoComplete={mode === "signup" || mode === "reset" ? "new-password" : "current-password"}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               required
             />
-          </label>
-          {error && <div className="form-error">{error}</div>}
-          <button className="primary login-button">
-            Sign in <Icon name="arrow" size={15} />
+          </label>}
+          {(mode === "signup" || mode === "reset") && <>
+            <small>Use at least 12 characters with uppercase, lowercase, a number and a symbol.</small>
+            <label>Confirm password<input type="password" name="confirm" autoComplete="new-password" required /></label>
+          </>}
+          {error && <div role="alert" className="form-error">{error}</div>}
+          <button disabled={busy} className="primary login-button">
+            {busy ? "Please wait…" : actions[mode]} <Icon name="arrow" size={15} />
           </button>
         </form>
+        <div className="account-links">
+          {mode === "login" ? <>
+            <button disabled={busy} onClick={() => switchMode(kind === "Owner" ? "signup" : "activate")}>
+              {kind === "Owner" ? "Sign up as PG owner" : "Resident sign up"}
+            </button>
+            <button disabled={busy} onClick={() => switchMode("forgot")}>Forgot password?</button>
+          </> : <button disabled={busy} onClick={() => switchMode("login")}>Back to sign in</button>}
+        </div>
         {import.meta.env.DEV && (
           <small>Demo: {kind === "Resident" ? "resident@neststay.local / Resident@123" : "owner@neststay.local / NestStay@123"}</small>
         )}

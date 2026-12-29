@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.RateLimiting;
 using System.Text;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
@@ -8,6 +9,18 @@ using NestStay.Application;
 using NestStay.Infrastructure;
 
 var builder=WebApplication.CreateBuilder(args);
+builder.Services.AddHttpClient("mail", client => client.Timeout = TimeSpan.FromSeconds(12));
+builder.Services.Configure<DataProtectionTokenProviderOptions>(options => options.TokenLifespan = TimeSpan.FromMinutes(30));
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = 429;
+    options.AddFixedWindowLimiter("accounts", limit =>
+    {
+        limit.PermitLimit = 60;
+        limit.Window = TimeSpan.FromMinutes(1);
+    });
+});
+builder.Services.AddMemoryCache();
 builder.Logging.ClearProviders(); builder.Logging.AddConsole();
 var port=Environment.GetEnvironmentVariable("PORT");
 if(!string.IsNullOrWhiteSpace(port))builder.WebHost.UseUrls($"http://0.0.0.0:{port}");
@@ -26,13 +39,14 @@ var key=builder.Configuration["Jwt:Key"]??throw new InvalidOperationException("C
 if(Encoding.UTF8.GetByteCount(key)<32)throw new InvalidOperationException("Jwt:Key must contain at least 32 UTF-8 bytes.");
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(o=>{o.RequireHttpsMetadata=false;o.SaveToken=true;o.TokenValidationParameters=new(){ValidateIssuer=false,ValidateAudience=false,ValidateLifetime=true,ValidateIssuerSigningKey=true,ClockSkew=TimeSpan.FromMinutes(1),IssuerSigningKey=new SymmetricSecurityKey(Encoding.UTF8.GetBytes(key))};o.Events=new JwtBearerEvents{OnTokenValidated=async context=>{
  var principal=context.Principal;
- if(principal?.IsInRole("Resident")!=true)return;
+ if(principal is null){context.Fail("Missing identity");return;}
  var services=context.HttpContext.RequestServices;
  var manager=services.GetRequiredService<UserManager<NestStay.Domain.AppUser>>();
  var user=await manager.GetUserAsync(principal);
  if(user==null||user.LockoutEnd>DateTimeOffset.UtcNow){context.Fail("Resident access inactive");return;}
  var version=await manager.GetAuthenticationTokenAsync(user,"NestStay","SessionVersion")??"initial";
- if((principal.FindFirst("resident_session")?.Value??"initial")!=version)context.Fail("Session revoked");
+ var issuedVersion = principal.FindFirst("resident_session")?.Value;
+ if((string.IsNullOrEmpty(issuedVersion) ? "initial" : issuedVersion)!=version)context.Fail("Session revoked");
 },OnAuthenticationFailed=c=>{Console.WriteLine($"JWT authentication failed: {c.Exception.Message}");return Task.CompletedTask;}};});
 builder.Services.AddAuthorization(); builder.Services.AddControllers(o=>o.Filters.Add<NestStay.Api.Mutation>()); builder.Services.AddEndpointsApiExplorer(); builder.Services.AddSwaggerGen();
 var allowedOrigins=(builder.Configuration["Cors:AllowedOrigin"]??"").Split(';',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries);
@@ -49,6 +63,7 @@ if (builder.Environment.IsDevelopment())
     if (warmup != null) builder.Services.Remove(warmup);
 }
 var app=builder.Build();app.UseExceptionHandler(handler=>handler.Run(async ctx=>{ctx.Response.StatusCode=500;await ctx.Response.WriteAsync("Unable to process request");})); app.UseSwagger(); app.UseSwaggerUI(); app.UseCors(); app.UseAuthentication(); app.UseAuthorization(); app.MapControllers(); app.MapGet("/health",()=>Results.Ok(new{status="ok",service="NestStay.Api"}));
+app.UseRateLimiter();
 app.MapGet("/ready", async (NestStayDbContext db, CancellationToken cancellationToken) =>
     await db.Database.CanConnectAsync(cancellationToken)
         ? Results.Ok(new { status = "ready" })
