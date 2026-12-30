@@ -25,7 +25,8 @@ public class SqlFixture:WebApplicationFactory<Program>{
  b.UseEnvironment("Development").UseSetting("ConnectionStrings:Default",sql.ConnectionString);
  }
 }
-public class Workflows(SqlFixture api):IClassFixture<SqlFixture>{
+public class Workflows : IDisposable {
+ readonly SqlFixture api = new();
  sealed class TestMailbox : HttpMessageHandler
  {
      public string Text { get; private set; } = "";
@@ -157,7 +158,29 @@ public class Workflows(SqlFixture api):IClassFixture<SqlFixture>{
      text.Split('\n').Single(line => line.StartsWith("Temporary password: ", StringComparison.Ordinal))
          ["Temporary password: ".Length..].Trim();
 
- HttpClient client=api.CreateClient();
+ [Fact] public async Task ResidentDocumentsPrivateLifecycle()
+ {
+  await Login();
+  var resident = (await Call("residents")).AsArray().Single(r => r!["email"]!.ToString() == "resident@neststay.local");
+  var pdf = new ByteArrayContent(System.Text.Encoding.ASCII.GetBytes("%PDF-1.7\nNestStay test\n"));
+  pdf.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/pdf");
+  using var form = new MultipartFormDataContent(); form.Add(pdf, "file", "identity.pdf"); form.Add(new StringContent("Identity"), "documentType");
+  var upload = await client.PostAsync($"/api/resident-documents/resident/{resident!["id"]}", form);
+  Assert.Equal(201, (int)upload.StatusCode); var uploaded = await upload.Content.ReadFromJsonAsync<JsonObject>();
+  var list = await Call($"resident-documents/resident/{resident["id"]}"); Assert.Single(list.AsArray());
+  var download = await client.GetAsync($"/api/resident-documents/{uploaded!["id"]}/download"); Assert.Equal(200, (int)download.StatusCode); Assert.Equal("application/pdf", download.Content.Headers.ContentType!.MediaType);
+  await Call($"resident-documents/{uploaded["id"]}/verify", new { status = "Verified", notes = "Matched" }, 200, "PATCH");
+  var replacement = new ByteArrayContent(System.Text.Encoding.ASCII.GetBytes("%PDF-1.7\nreplacement\n")); replacement.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/pdf");
+  using var form2 = new MultipartFormDataContent(); form2.Add(replacement, "file", "identity-2.pdf"); form2.Add(new StringContent("Identity"), "documentType");
+  Assert.Equal(201, (int)(await client.PostAsync($"/api/resident-documents/resident/{resident["id"]}", form2)).StatusCode);
+  Assert.Equal(2, (await Call($"resident-documents/resident/{resident["id"]}")).AsArray().Count);
+  using var invalid = new MultipartFormDataContent(); var fake = new ByteArrayContent(System.Text.Encoding.ASCII.GetBytes("not a pdf")); fake.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/pdf"); invalid.Add(fake, "file", "fake.pdf"); invalid.Add(new StringContent("Supporting"), "documentType"); Assert.Equal(400, (int)(await client.PostAsync($"/api/resident-documents/resident/{resident["id"]}", invalid)).StatusCode);
+  using var oversized = new MultipartFormDataContent(); var large = new ByteArrayContent(new byte[10 * 1024 * 1024 + 1]); large.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/pdf"); oversized.Add(large, "file", "large.pdf"); oversized.Add(new StringContent("Supporting"), "documentType"); Assert.Equal(400, (int)(await client.PostAsync($"/api/resident-documents/resident/{resident["id"]}", oversized)).StatusCode);
+ }
+
+ HttpClient client;
+ public Workflows() => client = api.CreateClient();
+ public void Dispose() { client.Dispose(); api.Dispose(); }
  static string today=>DateTime.UtcNow.AddMinutes(330).ToString("yyyy-MM-dd");
  async Task<JsonNode> Call(string path,object? body=null,int code=200,string? method=null){
  var res=await client.SendAsync(new HttpRequestMessage(new HttpMethod(method??(body==null?"GET":"POST")),"/api/"+path){Content=body==null?null:JsonContent.Create(body)});

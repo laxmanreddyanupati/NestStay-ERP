@@ -9,6 +9,8 @@ import StaffPasswordGate from "./StaffPasswordGate";
 import StaffWorkspace from "./StaffWorkspace";
 import {
   request,
+  uploadFile,
+  downloadPrivate,
   login,
   clearSession,
   changePassword,
@@ -355,12 +357,13 @@ const groups: [string, string[], IconName[]][] = [
       "Bookings",
       "Move-outs",
       "Transfers",
+      "Daily Summary",
     ],
     ["grid", "plan", "building", "building", "users", "calendar", "arrow", "arrow"],
   ],
   [
     "Finance",
-    ["Payments", "Receipts", "Ledger", "Expenses", "Reports"],
+    ["Payments", "Receipts", "Ledger", "Expenses", "Reports", "Dues follow-up", "Deposit register"],
     ["payments", "check", "chart", "payments", "chart"],
   ],
   [
@@ -372,8 +375,13 @@ const groups: [string, string[], IconName[]][] = [
       "Visitors",
       "Housekeeping",
       "Laundry",
+      "Parcels",
+      "Incidents",
+      "Food ratings",
       "Staff",
       "Inventory",
+      "Vendors",
+      "Amenities",
       "Notices",
       "Audit",
     ],
@@ -384,11 +392,21 @@ const groups: [string, string[], IconName[]][] = [
       "users",
       "check",
       "calendar",
+      "bell",
+      "alert",
+      "chart",
       "users",
       "grid",
+      "building",
+      "settings",
       "bell",
       "chart",
     ],
+  ],
+  [
+    "Administration",
+    ["Account activation", "Staff access", "Audit"],
+    ["users", "settings", "chart"],
   ],
 ];
 const label = (key: string) =>
@@ -1067,6 +1085,18 @@ function Workspace({ logout }: { logout: () => void }) {
             <Overview data={data} go={go} />
           ) : page === "Staff access" && data.canAudit ? (
             <StaffAccess />
+          ) : page === "Account activation" && data.canAudit ? (
+            <ActivationRequests />
+          ) : page === "Dues follow-up" ? (
+            <DuesFollowUp data={data} go={go} />
+          ) : page === "Deposit register" ? (
+            <DepositRegister data={data} />
+          ) : page === "Maintenance" ? (
+            <MaintenanceBoard data={data} refresh={() => refresh(revision + 1)} />
+          ) : page === "Electricity" ? (
+            <ElectricityManager data={data} done={(message) => { setNotice(message); setData(undefined); refresh(revision + 1); }} />
+          ) : page === "Daily Summary" ? (
+            <DailySummary data={data} />
           ) : page === "Floor plan" ? (
             <FloorPlan
               data={data.dashboard.floorPlan}
@@ -1090,6 +1120,64 @@ function Workspace({ logout }: { logout: () => void }) {
       </main>
     </div>
   );
+}
+
+type ActivationRequest = { id: number; residentId: number; resident: string; email: string; recordDate: string; status: string };
+function ActivationRequests() {
+  const [requests, setRequests] = useState<ActivationRequest[]>([]);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [token, setToken] = useState<{ email: string; activationToken: string; expiresInMinutes: number }>();
+  const [busy, setBusy] = useState<number | null>(null);
+  const load = () => request<ActivationRequest[]>("auth/resident-activation/requests").then(setRequests).catch(e => setError(e.message));
+  useEffect(() => { void load(); }, []);
+  async function action(id: number, type: "approve" | "reject") {
+    setBusy(id); setError(""); setNotice("");
+    try {
+      if (type === "approve") {
+        const result = await request<{ email: string; activationToken: string; expiresInMinutes: number }>(`auth/resident-activation/${id}/approve`, "POST");
+        setToken(result); setNotice("Activation approved. Share the token privately with the resident.");
+      } else { await request(`auth/resident-activation/${id}/reject`, "POST"); setNotice("Activation request rejected."); }
+      await load();
+    } catch (e) { setError(e instanceof Error ? e.message : "Unable to update activation request."); }
+    finally { setBusy(null); }
+  }
+  return <section className="card panel activation-panel"><div className="section-title"><div><p className="eyebrow">Resident account lifecycle</p><h2>Account activation requests</h2><p className="sub">Verify a resident before creating portal access. Activation tokens are shown once and expire automatically.</p></div><span className="status-pill">{requests.length} pending</span></div>
+    {error && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}
+    {token && <div className="activation-token" role="status"><strong>Private activation token</strong><span>{token.email}</span><code>{token.activationToken}</code><small>Valid for {token.expiresInMinutes} minutes. Share it privately, then close this message.</small><button onClick={() => setToken(undefined)}>Hide token</button></div>}
+    {requests.length === 0 ? <div className="empty-state"><h3>No pending requests</h3><p>Residents can request access using their registered email address.</p></div> : <div className="activation-list">{requests.map(item => <article key={item.id} className="activation-row"><div><strong>{item.resident}</strong><span>{item.email}</span><small>Requested {new Date(item.recordDate).toLocaleDateString("en-IN")}</small></div><div className="tools"><button disabled={busy === item.id} className="primary" onClick={() => void action(item.id, "approve")}>Approve</button><button disabled={busy === item.id} onClick={() => void action(item.id, "reject")}>Reject</button></div></article>)}</div>}
+  </section>;
+}
+
+function DuesFollowUp({ data, go }: { data: Data; go: (p: string, add?: boolean) => void }) {
+  const dues: any[] = data.invoices.filter(i => Number(i.balance) > 0).sort((a, b) => Number(b.balance) - Number(a.balance));
+  return <section className="card panel finance-control"><div className="section-title"><div><p className="eyebrow">Collections</p><h2>Dues follow-up</h2><p className="sub">Prioritize outstanding invoices and move verified payments into reconciliation.</p></div><button className="primary" onClick={() => go("Payments")}>Open payments</button></div><div className="kpis compact-kpis"><Kpi label="Outstanding" value={money(dues.reduce((s, i) => s + Number(i.balance), 0))} trend={String(dues.length)} note="unpaid invoices" icon="alert" tone="coral" /><Kpi label="Highest due" value={money(Number(dues[0]?.balance ?? 0))} trend="" note={dues[0]?.resident ?? "None"} icon="payments" tone="saffron" /></div>{dues.length === 0 ? <p>No outstanding dues.</p> : <table><thead><tr><th>Resident</th><th>Month</th><th>Due date</th><th>Invoice</th><th>Paid</th><th>Balance</th><th /></tr></thead><tbody>{dues.map(i => <tr key={i.id}><td>{i.resident}</td><td>{i.month}</td><td>{i.dueDate}</td><td>{money(Number(i.amount))}</td><td>{money(Number(i.paid))}</td><td><strong>{money(Number(i.balance))}</strong></td><td><button onClick={() => go("Payments")}>Collect</button></td></tr>)}</tbody></table>}</section>;
+}
+
+function DepositRegister({ data }: { data: Data }) {
+  const rows: any[] = data.residents.filter(r => active(r)).map(r => ({ ...r, held: Number(r.deposit ?? 0) - Number(r.damage ?? 0) - Number(r.applyRent ?? 0), refund: Number(r.refund ?? 0) }));
+  return <section className="card panel finance-control"><div className="section-title"><div><p className="eyebrow">Liabilities</p><h2>Security deposit register</h2><p className="sub">Deposits are shown separately from rental income for settlement accuracy.</p></div></div><div className="kpis compact-kpis"><Kpi label="Deposits held" value={money(rows.reduce((s, r) => s + Math.max(0, r.held), 0))} trend={String(rows.length)} note="active residents" icon="payments" tone="mint" /><Kpi label="Refunds recorded" value={money(rows.reduce((s, r) => s + r.refund, 0))} trend="" note="settled refunds" icon="check" tone="saffron" /></div><table><thead><tr><th>Resident</th><th>Property / room</th><th>Original deposit</th><th>Deductions</th><th>Held</th><th>Refund</th></tr></thead><tbody>{rows.map(r => <tr key={r.id}><td>{r.name}</td><td>{r.property ?? "—"} / {r.room ?? "—"}</td><td>{money(Number(r.deposit ?? 0))}</td><td>{money(Number(r.damage ?? 0) + Number(r.applyRent ?? 0))}</td><td>{money(Math.max(0, r.held))}</td><td>{money(r.refund)}</td></tr>)}</tbody></table></section>;
+}
+function MaintenanceBoard({ data, refresh }: { data: Data; refresh: () => void }) {
+  const [busy, setBusy] = useState<number | null>(null), [error, setError] = useState("");
+  const columns = ["Open", "Assigned", "In Progress", "Resolved", "Reopened"];
+  async function move(id: number, status: string) { setBusy(id); setError(""); try { await request(`records/complaints/${id}`, "PATCH", { status }); refresh(); } catch (e) { setError(e instanceof Error ? e.message : "Unable to update ticket."); } finally { setBusy(null); } }
+  return <section className="maintenance-board"><div className="section-title"><div><p className="eyebrow">Operations</p><h2>Maintenance complaint board</h2><p className="sub">Track issues from intake through resolution. Use the status buttons for accessible workflow transitions.</p></div></div>{error && <p role="alert">{error}</p>}<div className="kanban">{columns.map(column => <section className="kanban-column" key={column}><header><strong>{column}</strong><span>{data.complaints.filter(r => String(r.status) === column).length}</span></header>{data.complaints.filter(r => String(r.status) === column).map(row => <article className="kanban-card" key={row.id}><strong>{row.subject || `Complaint #${row.id}`}</strong><small>{row.resident || "Resident request"}</small><small>{row.priority || "Normal"} priority · {row.createdAt ? new Date(String(row.createdAt)).toLocaleDateString("en-IN") : ""}</small><div className="kanban-actions">{columns.filter((_, i) => i > columns.indexOf(column)).slice(0, 2).map(next => <button key={next} disabled={busy === row.id} onClick={() => void move(row.id, next)}>{next}</button>)}</div></article>)}</section>)}</div></section>;
+}
+function ElectricityManager({ data, done }: { data: Data; done: (message: string) => void }) {
+  const [rows, setRows] = useState<any[]>([]), [values, setValues] = useState<Record<string, string>>({ date: today(), rate: "10" }), [error, setError] = useState(""), [busy, setBusy] = useState(false);
+  useEffect(() => { request<any[]>("records/electricity").then(setRows).catch(e => setError(e.message)); }, []);
+  const room = data.rooms.find(r => String(r.id) === values.roomId), units = Math.max(0, Number(values.current || 0) - Number(values.previous || 0)), charge = units * Number(values.rate || 0);
+  const set = (key: string, value: string) => setValues(v => ({ ...v, [key]: value }));
+  async function submit(e: React.FormEvent) { e.preventDefault(); setError(""); if (Number(values.current) < Number(values.previous)) { setError("Current reading cannot be lower than the previous reading."); return; } setBusy(true); try { await request("records/electricity", "POST", { propertyId: room?.propertyId, data: { room: room?.number, roomId: values.roomId, previous: values.previous, current: values.current, rate: values.rate, units: String(units), amount: String(charge), date: values.date }, recordDate: values.date }); done("Meter reading saved and charge calculated."); } catch (e) { setError(e instanceof Error ? e.message : "Unable to save meter reading."); } finally { setBusy(false); } }
+  return <section className="card panel electricity-manager"><div className="section-title"><div><p className="eyebrow">Utilities</p><h2>Electricity meter readings</h2><p className="sub">Capture room readings and calculate charges before adding them to resident operations.</p></div></div><form className="fields" onSubmit={submit}><label>Room<select required value={values.roomId ?? ""} onChange={e => set("roomId", e.target.value)}><option value="">Select room</option>{data.rooms.filter(r => !r.isArchived).map(r => <option key={r.id} value={r.id}>{r.property} · {r.number}</option>)}</select></label><label>Previous reading<input required type="number" min="0" step="0.01" value={values.previous ?? ""} onChange={e => set("previous", e.target.value)} /></label><label>Current reading<input required type="number" min="0" step="0.01" value={values.current ?? ""} onChange={e => set("current", e.target.value)} /></label><label>Rate per unit<input required type="number" min="0" step="0.01" value={values.rate ?? ""} onChange={e => set("rate", e.target.value)} /></label><label>Reading date<input required type="date" value={values.date ?? today()} onChange={e => set("date", e.target.value)} /></label><div className="meter-total"><span>{units} units</span><strong>{money(charge)}</strong></div>{error && <p role="alert">{error}</p>}<button className="primary" disabled={busy}>{busy ? "Saving…" : "Save meter reading"}</button></form>{rows.length > 0 && <><h3>Recent readings</h3><table><thead><tr><th>Room</th><th>Date</th><th>Units</th><th>Charge</th></tr></thead><tbody>{rows.slice(0, 10).map(r => <tr key={r.id}><td>{r.room || "—"}</td><td>{r.date || r.recordDate}</td><td>{r.units || "—"}</td><td>{money(Number(r.amount || 0))}</td></tr>)}</tbody></table></>}</section>;
+}
+function DailySummary({ data }: { data: Data }) {
+  const d = data.dashboard, unpaid = data.invoices.filter(i => Number(i.balance) > 0), open = data.complaints.filter(r => !/resolved|closed|completed/i.test(String(r.status)));
+  const rows = [{ metric: "Occupied beds", value: d.occupied, detail: `of ${d.beds}` }, { metric: "Available beds", value: d.available, detail: "ready to allocate" }, { metric: "Today's admissions", value: d.todaysAdmissions, detail: "India Standard Time" }, { metric: "Upcoming checkouts", value: d.upcomingCheckouts, detail: "next 7 days" }, { metric: "Rent collected", value: money(d.monthlyCollections), detail: "this month" }, { metric: "Outstanding rent", value: money(d.pendingDues), detail: `${unpaid.length} invoices` }, { metric: "Open complaints", value: open.length, detail: "needs attention" }, { metric: "Active residents", value: d.activeResidents, detail: "current residents" }];
+  function csv() { exportCsv("NestStay-daily-summary", rows.map((r, i) => ({ id: i, metric: r.metric, value: r.value, detail: r.detail })), ["metric", "value", "detail"]); }
+  async function pdf() { const { jsPDF } = await import("jspdf"); const doc = new jsPDF(); doc.setFontSize(20).text("NestStay Daily Summary", 20, 22); doc.setFontSize(10).text(new Date().toLocaleDateString("en-IN", { dateStyle: "full" }), 20, 31); rows.forEach((r, i) => doc.text(`${r.metric}: ${r.value} (${r.detail})`, 20, 48 + i * 10)); doc.save("NestStay-daily-summary.pdf"); }
+  return <section className="card panel daily-summary"><div className="section-title"><div><p className="eyebrow">Operations report</p><h2>Daily Summary</h2><p className="sub">Property-wide snapshot for admissions, collections and operational follow-up.</p></div><div className="tools"><button onClick={csv}>Export CSV</button><button className="primary" onClick={() => void pdf()}>Download PDF</button></div></div><div className="summary-grid">{rows.map(r => <article key={r.metric}><span>{r.metric}</span><strong>{r.value}</strong><small>{r.detail}</small></article>)}</div><div className="summary-alerts"><h3>Actionable alerts</h3>{unpaid.length > 0 && <p>• {unpaid.length} unpaid invoice{unpaid.length === 1 ? "" : "s"} require collection follow-up.</p>}{open.length > 0 && <p>• {open.length} maintenance complaint{open.length === 1 ? "" : "s"} remain open.</p>}{!unpaid.length && !open.length && <p>No urgent finance or maintenance alerts.</p>}</div><h3>Property comparison</h3><table><thead><tr><th>Property</th><th>Beds</th><th>Occupied</th><th>Occupancy</th></tr></thead><tbody>{d.propertiesList.map(p => <tr key={p.id}><td>{p.name}</td><td>{p.beds}</td><td>{p.occupied}</td><td>{p.beds ? Math.round(p.occupied / p.beds * 100) : 0}%</td></tr>)}</tbody></table></section>;
 }
 function Overview({
   data,
@@ -1175,6 +1263,7 @@ function Overview({
         <Kpi label="Today's admissions" value={String(d.todaysAdmissions)} trend="" note="India Standard Time" icon="users" tone="mint" />
         <Kpi label="Upcoming checkouts" value={String(d.upcomingCheckouts)} trend="" note="Today through the next 7 days" icon="users" tone="saffron" />
       </section>
+      {data.user.role === "Manager" && <ManagementControlCenter data={data} go={go} openComplaints={open.length} unpaidInvoices={unpaid} />}
       <div className="grid-main">
         <section className="card panel">
           <h2>Occupancy by property</h2>
@@ -1220,6 +1309,28 @@ function Overview({
       </div>
     </>
   );
+}
+
+function ManagementControlCenter({ data, go, openComplaints, unpaidInvoices }: { data: Data; go: (p: string, add?: boolean) => void; openComplaints: number; unpaidInvoices: number }) {
+  const d = data.dashboard;
+  const actions: [string, string, IconName, string][] = [
+    ["Review bookings", `${d.todaysAdmissions} admissions today`, "calendar", "Bookings"],
+    ["Collect rent", `${unpaidInvoices} invoices need attention`, "payments", "Payments"],
+    ["Resolve operations", `${openComplaints} open maintenance issues`, "wrench", "Maintenance"],
+    ["Prepare rooms", "Housekeeping and readiness", "check", "Housekeeping"],
+  ];
+  const occupancy = d.beds ? Math.round((d.occupied / d.beds) * 100) : 0;
+  return <section className="management-center" aria-label="Management control center">
+    <div className="management-heading">
+      <div><p className="eyebrow">Management control center</p><h2>Today’s operating picture</h2><p className="sub">One place to coordinate residents, revenue and property operations.</p></div>
+      <button className="primary" onClick={() => go("Reports")}><Icon name="chart" /> View reports</button>
+    </div>
+    <div className="management-grid">
+      <div className="card panel management-health"><div className="section-title"><h3>Property health</h3><span className="status-pill">Live</span></div><div className="health-number">{occupancy}%</div><p>overall occupancy across {d.properties} {d.properties === 1 ? "property" : "properties"}</p><progress value={occupancy} max="100" /><div className="health-stats"><span><strong>{d.occupied}</strong> occupied</span><span><strong>{Math.max(d.beds - d.occupied, 0)}</strong> available</span><span><strong>{d.rooms}</strong> rooms</span></div></div>
+      <div className="card panel management-actions"><div className="section-title"><h3>Needs attention</h3><span>{actions.length} workflows</span></div>{actions.map(([label, detail, icon, page]) => <button className="management-action" key={label} onClick={() => go(page)}><span className="action-icon"><Icon name={icon} /></span><span><strong>{label}</strong><small>{detail}</small></span><Icon name="arrow" size={16} /></button>)}</div>
+    </div>
+    <div className="management-links"><button onClick={() => go("Residents")}><Icon name="users" /> Resident directory <span>{d.activeResidents} active</span></button><button onClick={() => go("Inventory")}><Icon name="grid" /> Inventory & assets <span>Track stock</span></button><button onClick={() => go("Staff access")}><Icon name="settings" /> Staff access <span>Manage permissions</span></button></div>
+  </section>;
 }
 
 function exportCsv(page: string, rows: Row[], columns: string[]) {
@@ -1883,6 +1994,10 @@ function Editor({
       setBusy(false);
     }
   }
+  if (page === "Residents" && action === "Add")
+    return <AdmissionWizard data={data} done={done} cancel={() => setTask(undefined)} />;
+  if (page === "Residents" && action === "Details" && row)
+    return <ResidentDocumentsPanel row={row} cancel={() => setTask(undefined)} />;
   return (
     <section id="editor" className="card panel">
       <h2>
@@ -1941,4 +2056,26 @@ function Editor({
       </form>
     </section>
   );
+}
+
+function ResidentDocumentsPanel({ row, cancel }: { row: Row; cancel: () => void }) {
+  type Doc = { id: number; documentType: string; fileName: string; contentType: string; sizeBytes: number; status: string; verificationNotes: string; createdAt: string; uploadedByUserId?: number; verifiedByUserId?: number; isCurrent: boolean; replacedDocumentId?: number };
+  const [docs, setDocs] = useState<Doc[]>([]), [error, setError] = useState(""), [busy, setBusy] = useState(false), [file, setFile] = useState<File>(), [type, setType] = useState("Supporting"), [note, setNote] = useState("");
+  const load = () => request<Doc[]>(`resident-documents/resident/${row.id}`).then(setDocs).catch(e => setError(e.message));
+  useEffect(() => { void load(); }, [row.id]);
+  async function upload() { if (!file) return; setBusy(true); setError(""); try { await uploadFile(`resident-documents/resident/${row.id}`, file, { documentType: type, notes: note }); setFile(undefined); setNote(""); await load(); } catch (e) { setError(e instanceof Error ? e.message : "Upload failed."); } finally { setBusy(false); } }
+  async function verify(id: number, status: "Verified" | "Rejected") { try { await request(`resident-documents/${id}/verify`, "PATCH", { status, notes: note }); await load(); } catch (e) { setError(e instanceof Error ? e.message : "Verification failed."); } }
+  async function preview(doc: Doc) { try { const blob = await downloadPrivate(`resident-documents/${doc.id}/download`); const url = URL.createObjectURL(blob); window.open(url, "_blank", "noopener,noreferrer"); setTimeout(() => URL.revokeObjectURL(url), 60000); } catch (e) { setError(e instanceof Error ? e.message : "Preview failed."); } }
+  const current = docs.filter(d => d.isCurrent), usage = docs.reduce((sum, d) => sum + Number(d.sizeBytes), 0);
+  return <section id="editor" className="card panel document-panel"><div className="section-title"><div><p className="eyebrow">Resident profile · Documents</p><h2>{row.name}</h2><p className="sub">Private document vault · {(usage / 1024 / 1024).toFixed(2)} MB retained · {current.length} current documents</p></div><button onClick={cancel}>Close</button></div><div className="document-upload"><select value={type} onChange={e => setType(e.target.value)}>{["Photo", "Identity", "Agreement", "Admission", "Supporting"].map(x => <option key={x}>{x}</option>)}</select><input type="file" accept="image/jpeg,image/png,application/pdf" onChange={e => setFile(e.target.files?.[0])} /><input placeholder="Verification note (optional)" value={note} onChange={e => setNote(e.target.value)} /><button className="primary" disabled={!file || busy} onClick={() => void upload()}>{busy ? "Uploading…" : "Upload document"}</button></div>{error && <p role="alert">{error}</p>}<div className="document-list">{docs.length === 0 ? <p>No documents uploaded.</p> : docs.map(doc => <article className={"document-card " + (!doc.isCurrent ? "old-document" : "")} key={doc.id}><div className="document-thumb">{doc.contentType === "application/pdf" ? "PDF" : "IMG"}</div><div className="document-meta"><strong>{doc.documentType} · {doc.fileName}</strong><span>{(doc.sizeBytes / 1024).toFixed(1)} KB · {new Date(doc.createdAt).toLocaleDateString("en-IN")} · {doc.isCurrent ? "Version 1 / current" : "Replacement history"}</span><span className={"doc-status " + doc.status.toLowerCase()}>{doc.status}</span>{doc.verificationNotes && <small>Note: {doc.verificationNotes}</small>}</div><div className="tools"><button onClick={() => void preview(doc)}>Preview</button>{doc.isCurrent && <><button onClick={() => void preview(doc)}>Download</button><button onClick={() => void verify(doc.id, "Verified")}>Verify</button><button onClick={() => void verify(doc.id, "Rejected")}>Reject</button></>}</div></article>)}</div></section>;
+}
+
+function AdmissionWizard({ data, done, cancel }: { data: Data; done: (message: string) => void; cancel: () => void }) {
+  const [step, setStep] = useState(0), [busy, setBusy] = useState(false), [error, setError] = useState(""), [residentId, setResidentId] = useState<number>(), [files, setFiles] = useState<Record<string, File>>({}), [progress, setProgress] = useState<Record<string, number>>({}), [values, setValues] = useState<Record<string, string>>({ joinedOn: today(), deposit: "0", rent: "" });
+  const set = (key: string, value: string) => setValues(v => ({ ...v, [key]: value, ...(key === "roomId" ? { bed: "", rent: String(data.rooms.find(r => r.id === Number(value))?.rent ?? "") } : {}) }));
+  const field = (key: string, caption: string, type = "text", required = true) => <label key={key}>{caption}{!required && " (optional)"}<input name={key} type={type} required={required} value={values[key] ?? ""} onChange={e => set(key, e.target.value)} /></label>;
+  const room = data.rooms.find(r => r.id === Number(values.roomId));
+  async function submit(e: React.FormEvent) { e.preventDefault(); setError(""); if (step < 2) { setStep(step + 1); return; } if (step === 2) { if (values.agreement !== "true") { setError("Resident agreement acceptance is required."); return; } setBusy(true); try { const result = await request<{ id: number }>("residents", "POST", { name: values.name, phone: values.phone, email: values.email || null, roomId: Number(values.roomId), bed: Number(values.bed), joinedOn: values.joinedOn, rent: Number(values.rent), deposit: Number(values.deposit), organization: values.organization || null, emergencyContact: values.emergencyContact || null, portalEnabled: values.portalEnabled === "true", photoUrl: values.photoUrl || null }); setResidentId(result.id); setStep(3); } catch (e) { setError(e instanceof Error ? e.message : "Admission failed"); } finally { setBusy(false); } return; } if (!residentId) return; setBusy(true); try { for (const [type, file] of Object.entries(files)) { if (progress[type] === 100) continue; await uploadFile(`resident-documents/resident/${residentId}`, file, { documentType: type }, p => setProgress(v => ({ ...v, [type]: p }))); } done("Resident admitted and documents uploaded successfully"); } catch (e) { setError(e instanceof Error ? e.message : "A document upload failed. Retry to continue."); } finally { setBusy(false); } }
+  const docs = [{ type: "Photo", label: "Resident photograph", accept: "image/jpeg,image/png" }, { type: "Identity", label: "Identity document", accept: "application/pdf,image/jpeg,image/png" }, { type: "Agreement", label: "Hostel agreement", accept: "application/pdf" }, { type: "Admission", label: "Admission document", accept: "application/pdf,image/jpeg,image/png" }, { type: "Supporting", label: "Supporting document", accept: "application/pdf,image/jpeg,image/png" }];
+  return <section id="editor" className="card panel admission-wizard"><div className="section-title"><div><p className="eyebrow">Resident admission</p><h2>New resident registration</h2><p className="sub">Step {step + 1} of 4 · {['Personal details', 'Room and billing', 'Verification and agreement', 'Documents'][step]}</p></div><button type="button" onClick={cancel}>Cancel</button></div><div className="wizard-steps">{['Personal', 'Allocation', 'Confirm', 'Documents'].map((name, i) => <span className={i <= step ? 'active' : ''} key={name}>{i + 1} {name}</span>)}</div><form onSubmit={submit}><div className="fields">{step === 0 && <>{field('name', 'Full name')}{field('phone', 'Mobile number')}{field('email', 'Email address', 'email', false)}{field('organization', 'Occupation or institution', 'text', false)}{field('emergencyContact', 'Emergency contact', 'text', false)}{field('photoUrl', 'Photograph URL', 'url', false)}</>}{step === 1 && <>{<label>Room<select required value={values.roomId ?? ''} onChange={e => set('roomId', e.target.value)}><option value="">Select room</option>{data.rooms.filter(r => !r.isArchived && Number(r.available) > 0).map(r => <option key={r.id} value={r.id}>{r.property} · {r.number} · {r.available} available</option>)}</select></label>}<label>Bed<select required value={values.bed ?? ''} onChange={e => set('bed', e.target.value)}><option value="">Select bed</option>{(data.dashboard.floorPlan.rooms.find(r => r.id === room?.id)?.beds ?? []).filter(b => b.status === 'Available').map(b => <option key={b.number} value={b.number}>Bed {b.number}</option>)}</select></label>{field('joinedOn', 'Joining date', 'date')}{field('rent', 'Monthly rent', 'number')}{field('deposit', 'Security deposit', 'number')}</>}{step === 2 && <><div className="admission-review"><strong>{values.name}</strong><span>{values.phone} · {values.email || 'No email'}</span><span>{room?.property} · Room {room?.number} · Bed {values.bed}</span><span>Rent {money(Number(values.rent))} · Deposit {money(Number(values.deposit))}</span></div><label className="check-row"><input type="checkbox" checked={values.portalEnabled === 'true'} onChange={e => set('portalEnabled', String(e.target.checked))} /> Enable resident portal access</label><label className="check-row"><input type="checkbox" required checked={values.agreement === 'true'} onChange={e => set('agreement', String(e.target.checked))} /> Hostel agreement accepted</label></>}{step === 3 && <div className="document-pickers">{docs.map(doc => <label className="document-picker" key={doc.type}>{doc.label}<input type="file" accept={doc.accept} onChange={e => { const file = e.target.files?.[0]; if (file && file.size <= 10 * 1024 * 1024) setFiles(v => ({ ...v, [doc.type]: file })); else if (file) setError(`${doc.label} must be 10 MB or smaller.`); }} /><small>{files[doc.type]?.name ?? 'Optional · max 10 MB'} {progress[doc.type] != null && `· ${progress[doc.type]}%`}</small>{files[doc.type] && <progress value={progress[doc.type] ?? 0} max="100" />}</label>)}</div>}</div>{error && <p role="alert">{error}</p>}<div className="tools"><button type="button" onClick={() => step ? setStep(step - 1) : cancel()}>{step ? 'Back' : 'Cancel'}</button><button className="primary" disabled={busy}>{busy ? 'Saving…' : step === 2 ? 'Create resident' : step === 3 ? 'Upload documents' : 'Continue'}</button></div></form></section>;
 }

@@ -244,6 +244,11 @@ public static readonly Dictionary<string,Spec> Specs=new(){
 ["vacating"]=new("date details".Split(' '),"Requested|Approved|Rejected".Split('|')),
 ["transfers"]=new("roomId bed reason".Split(' '),"Requested|Approved|Rejected|Completed".Split('|')),
 ["notices"]=new("subject details".Split(' '),"Draft|Published".Split('|')),
+["parcels"]=new("courier resident room date receivedBy".Split(' '),"Received|Collected|Returned".Split('|')),
+["incidents"]=new("category location severity details date".Split(' '),"Open|Investigating|Resolved".Split('|')),
+["foodRatings"]=new("meal rating hygiene comments date".Split(' '),"Submitted|Reviewed".Split('|')),
+["vendors"]=new("name category phone details".Split(' '),"Active|Inactive".Split('|')),
+["amenities"]=new("name category location details".Split(' '),"Available|Maintenance|Inactive".Split('|')),
 };
 [HttpGet("catalog")]public IActionResult Catalog()=>Ok(Specs.Where(x=>StaffPermissions.CanReadModule(User.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value??"",x.Key)).ToDictionary(x=>x.Key,x=>x.Value));
 [HttpPost("records/{module}"),HttpPut("records/{module}/{id:int}")]

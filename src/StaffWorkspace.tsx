@@ -5,6 +5,7 @@ type WorkModule = { name: string; writable: boolean; spec: { fields: string[]; s
 type Dashboard = { role: string; modules: WorkModule[]; properties: { id: number; name: string }[]; totals: { module: string; status: string; count: number }[] };
 type WorkRecord = { id: number; propertyId: number | null; residentId: number | null; dataJson: string; status: string; recordDate: string };
 const title = (text: string) => text.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/^./, c => c.toUpperCase());
+const roleTitle = (role: string) => role === "Manager" ? "Management" : role === "Receptionist" ? "Front desk" : role === "SecurityStaff" ? "Security" : role === "HousekeepingStaff" ? "Housekeeping" : role === "KitchenManager" ? "Kitchen manager" : role === "MaintenanceStaff" ? "Maintenance" : role;
 export default function StaffWorkspace({ logout }: { logout: () => void }) {
   const [dashboard, setDashboard] = useState<Dashboard>();
   const [module, setModule] = useState("");
@@ -43,7 +44,7 @@ export default function StaffWorkspace({ logout }: { logout: () => void }) {
     } catch(e) {setError(e instanceof Error ? e.message : "Unable to save record.");} finally {setBusy(false);}
   }
   return <main className="content">
-    <header className="page-head"><div><span>NestStay</span><h1>{dashboard ? title(dashboard.role) : "Staff workspace"}</h1></div><button onClick={logout}>Sign out</button></header>
+    <header className="page-head"><div><span>NestStay</span><h1>{dashboard ? roleTitle(dashboard.role) : "Staff workspace"}</h1></div><button onClick={logout}>Sign out</button></header>
     {error && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}
     {!dashboard && !error && <p role="status">Loading workspace…</p>}
     {dashboard && <>

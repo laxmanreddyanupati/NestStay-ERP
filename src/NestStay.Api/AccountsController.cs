@@ -1,9 +1,12 @@
 using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
+using System.Text.Json;
+using System.Security.Cryptography;
 using NestStay.Domain;
 using NestStay.Infrastructure;
 
@@ -14,6 +17,59 @@ public sealed class AccountsController(UserManager<AppUser> users, NestStayDbCon
     IHttpClientFactory clients, IConfiguration config, IMemoryCache cache,
     ILogger<AccountsController> logger) : ControllerBase
 {
+    [HttpPost("resident-activation/request")]
+    public async Task<IActionResult> RequestResidentActivation(ResidentActivationRequest input)
+    {
+        // Always return the same response so unauthenticated callers cannot discover registered emails.
+        var email = input.Email.Trim().ToLowerInvariant();
+        var resident = await db.Residents.IgnoreQueryFilters().SingleOrDefaultAsync(x => x.Email != null && x.Email.ToLower() == email && x.Status == "Active");
+        if (resident is not null && !await db.Users.AnyAsync(u => u.TenantId == resident.TenantId && u.ResidentId == resident.Id))
+        {
+            var pending = await db.Records.IgnoreQueryFilters().AnyAsync(x => x.TenantId == resident.TenantId && x.Module == "activation" && x.ResidentId == resident.Id && x.Status == "Requested");
+            if (!pending)
+            {
+                db.Records.Add(new OperationalRecord { TenantId = resident.TenantId, ResidentId = resident.Id, Module = "activation", Status = "Requested", RecordDate = DateOnly.FromDateTime(DateTime.UtcNow), DataJson = JsonSerializer.Serialize(new { email }) });
+                await db.SaveChangesAsync();
+            }
+        }
+        return Accepted(new { message = "If the resident is eligible, the request has been submitted for owner review." });
+    }
+
+    [Authorize(Roles = "Owner,Manager,SuperAdmin")]
+    [HttpGet("resident-activation/requests")]
+    public async Task<IActionResult> ActivationRequests() => Ok(await (from record in db.Records join resident in db.Residents on record.ResidentId equals resident.Id where record.Module == "activation" && record.Status == "Requested" select new { record.Id, record.ResidentId, resident = resident.Name, resident.Email, record.RecordDate, record.Status }).ToListAsync());
+
+    [Authorize(Roles = "Owner,Manager,SuperAdmin")]
+    [HttpPost("resident-activation/{id:int}/approve")]
+    public async Task<IActionResult> ApproveActivation(int id)
+    {
+        var request = await db.Records.SingleOrDefaultAsync(x => x.Id == id && x.Module == "activation" && x.Status == "Requested");
+        var resident = request?.ResidentId is int residentId ? await db.Residents.SingleOrDefaultAsync(x => x.Id == residentId) : null;
+        if (request is null || resident is null || string.IsNullOrWhiteSpace(resident.Email)) return NotFound();
+        var user = await users.FindByEmailAsync(resident.Email);
+        if (user is null)
+        {
+            user = new AppUser { Name = resident.Name, Email = resident.Email, UserName = resident.Email, TenantId = resident.TenantId, ResidentId = resident.Id, Role = "Resident", EmailConfirmed = true, MustChangePassword = true };
+            var created = await users.CreateAsync(user, Convert.ToBase64String(RandomNumberGenerator.GetBytes(24)) + "Aa1!");
+            if (!created.Succeeded) return Conflict(string.Join(" ", created.Errors.Select(e => e.Description)));
+        }
+        var token = await users.GeneratePasswordResetTokenAsync(user);
+        request.Status = "Approved";
+        request.DataJson = JsonSerializer.Serialize(new { email = resident.Email, userId = user.Id, approvedAt = DateTimeOffset.UtcNow });
+        await db.SaveChangesAsync();
+        return Ok(new { userId = user.Id, email = user.Email, activationToken = token, expiresInMinutes = 30 });
+    }
+
+    [Authorize(Roles = "Owner,Manager,SuperAdmin")]
+    [HttpPost("resident-activation/{id:int}/reject")]
+    public async Task<IActionResult> RejectActivation(int id)
+    {
+        var request = await db.Records.SingleOrDefaultAsync(x => x.Id == id && x.Module == "activation" && x.Status == "Requested");
+        if (request is null) return NotFound();
+        request.Status = "Rejected";
+        await db.SaveChangesAsync();
+        return NoContent();
+    }
     [HttpPost("signup")]
     public async Task<IActionResult> Signup(SignupRequest input)
     {
@@ -103,3 +159,4 @@ public record SignupRequest([Required, MaxLength(100)] string Name, [Required, M
     [Required, EmailAddress, MaxLength(256)] string Email, [Required, MaxLength(256)] string Password);
 public record EmailRequest([Required, EmailAddress, MaxLength(256)] string Email);
 public record ResetRequest(int Id, [Required] string Token, [Required, MaxLength(256)] string Password);
+public record ResidentActivationRequest([Required, EmailAddress, MaxLength(256)] string Email);

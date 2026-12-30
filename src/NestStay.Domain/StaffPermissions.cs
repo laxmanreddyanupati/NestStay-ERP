@@ -6,10 +6,10 @@ public static class StaffPermissions
     public static readonly string[] StaffRoles = ["Manager", "Accountant", "Receptionist", "SecurityStaff", "HousekeepingStaff", "KitchenManager", "MaintenanceStaff"];
     public static readonly IReadOnlyDictionary<string, string[]> Modules = new Dictionary<string, string[]>
     {
-        ["Manager"] = ["complaints", "menu", "electricity", "visitors", "laundry", "housekeeping", "inventory", "expenses", "bookings", "notices", "staff", "vacating", "transfers"],
-        ["Accountant"] = ["electricity", "expenses"],
+        ["Manager"] = ["complaints", "menu", "electricity", "visitors", "laundry", "housekeeping", "inventory", "expenses", "bookings", "notices", "staff", "vacating", "transfers", "parcels", "incidents", "foodRatings", "vendors", "amenities"],
+        ["Accountant"] = ["electricity", "expenses", "ledger"],
         ["Receptionist"] = ["bookings", "visitors", "complaints", "laundry"],
-        ["SecurityStaff"] = ["visitors"],
+        ["SecurityStaff"] = ["visitors", "parcels", "incidents"],
         ["HousekeepingStaff"] = ["housekeeping", "laundry"],
         ["KitchenManager"] = ["menu", "inventory"],
         ["MaintenanceStaff"] = ["complaints", "inventory"]

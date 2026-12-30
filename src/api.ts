@@ -106,3 +106,19 @@ export async function request<T = unknown>(
     );
   return value;
 }
+
+export async function uploadFile<T = unknown>(path: string, file: File, fields: Record<string, string> = {}, onProgress?: (percent: number) => void): Promise<T> {
+  const form = new FormData(); form.append("file", file); Object.entries(fields).forEach(([key, value]) => form.append(key, value));
+  const token = sessionStorage.getItem("neststay_token");
+  return await new Promise<T>((resolve, reject) => {
+    const xhr = new XMLHttpRequest(); xhr.open("POST", base + "/api/" + path); if (token) xhr.setRequestHeader("Authorization", "Bearer " + token);
+    xhr.upload.onprogress = e => { if (e.lengthComputable) onProgress?.(Math.round(e.loaded / e.total * 100)); };
+    xhr.onload = () => { if (xhr.status >= 200 && xhr.status < 300) resolve(xhr.responseText ? JSON.parse(xhr.responseText) : ({} as T)); else reject(new Error(xhr.responseText || `Upload failed (${xhr.status})`)); };
+    xhr.onerror = () => reject(new Error("Upload failed. Check your connection.")); xhr.send(form);
+  });
+}
+export async function downloadPrivate(path: string): Promise<Blob> {
+  const token = sessionStorage.getItem("neststay_token"); const response = await fetch(base + "/api/" + path, { headers: { Authorization: "Bearer " + token } });
+  if (!response.ok) throw new Error(response.status === 403 ? "You are not authorized to access this document." : "Document download failed.");
+  return response.blob();
+}

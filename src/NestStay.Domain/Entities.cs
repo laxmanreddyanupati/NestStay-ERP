@@ -17,6 +17,15 @@ public sealed class Resident : TenantEntity {
     public DateOnly? ExpectedVacating { get; set; }
     public string? PhotoUrl { get; set; }
     public string Name { get; set; } = ""; public string Phone { get; set; } = ""; public string? Email { get; set; } public int? RoomId { get; set; } [JsonIgnore] public Room? Room { get; set; } public int? Bed { get; set; } public DateOnly JoinedOn { get; set; } public decimal Rent { get; set; } public decimal Deposit { get; set; } public string Status { get; set; } = "Active"; public string Organization { get; set; } = ""; public string EmergencyContact { get; set; } = ""; public DateOnly? CheckoutDate { get; set; } public decimal Damage {get;set;} public decimal ApplyRent {get;set;} public decimal Refund { get; set; } [JsonIgnore] public AppUser? User { get; set; } }
+public sealed class ResidentDocument : TenantEntity {
+ public int ResidentId { get; set; } public Resident? Resident { get; set; }
+ public string DocumentType { get; set; } = "Supporting"; public string FileName { get; set; } = "";
+ public string ContentType { get; set; } = "application/octet-stream"; public long SizeBytes { get; set; }
+ public byte[] Content { get; set; } = []; public string Status { get; set; } = "Pending";
+ public string VerificationNotes { get; set; } = ""; public int? UploadedByUserId { get; set; }
+ public DateTimeOffset? VerifiedAt { get; set; } public int? VerifiedByUserId { get; set; }
+ public int? ReplacedDocumentId { get; set; } public bool IsCurrent { get; set; } = true;
+}
 public sealed class Invoice : TenantEntity { public int ResidentId { get; set; } public Resident? Resident { get; set; } public string Month { get; set; } = ""; public DateOnly DueDate { get; set; } public decimal Amount { get; set; } public ICollection<Payment> Payments { get; set; } = []; }
 public sealed class Payment : TenantEntity { public int InvoiceId { get; set; } [JsonIgnore] public Invoice? Invoice { get; set; } public decimal Amount { get; set; } public string Method { get; set; } = "UPI"; public DateOnly PaidOn { get; set; } public string Reference { get; set; } = ""; }
 public sealed class OperationalRecord : TenantEntity { public int? PropertyId { get; set; } public string Module { get; set; } = ""; public int? ResidentId { get; set; } public string DataJson { get; set; } = "{}"; public string Status { get; set; } = "Open"; public DateOnly RecordDate { get; set; } }
