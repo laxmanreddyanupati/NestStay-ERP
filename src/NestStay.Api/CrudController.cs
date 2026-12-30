@@ -27,10 +27,20 @@ public sealed class CrudController(NestStayDbContext db):ControllerBase {
  var x=await db.Properties.SingleOrDefaultAsync(x=>x.Id==id&&!x.IsArchived);if(x==null)return NotFound();
  if(r.Gender is not ("Men" or "Women" or "Co-living")||r.Name.Length>120||r.Location.Length>300)return BadRequest();
  x.Name=r.Name.Trim();x.Location=r.Location.Trim();x.Gender=r.Gender;await db.SaveChangesAsync();return Ok(x);}
- [HttpPatch("rooms/{id:int}")] public async Task<IActionResult> Room(int id,RoomRequest r){
- var x=await db.Rooms.SingleOrDefaultAsync(x=>x.Id==id&&!x.IsArchived);if(x==null)return NotFound();
- if(r.PropertyId!=x.PropertyId||r.Capacity is <1 or >10||r.Floor is <0 or >100||!OperationsController.Money(r.Rent)||r.Number.Length>40||await db.Residents.AnyAsync(a=>a.RoomId==id&&a.Status=="Active"&&a.Bed>r.Capacity))return BadRequest("Check branch, capacity, price and occupied beds");
- x.Number=r.Number.Trim();x.IsAc=r.IsAc;x.Capacity=r.Capacity;x.Rent=r.Rent;x.Floor=r.Floor;await db.SaveChangesAsync();return Ok(x);}
+ [Authorize(Roles="Owner,SuperAdmin"), HttpPatch("rooms/{id:int}")]
+ public async Task<IActionResult> Room(int id, RoomRequest r)
+ {
+     var room = await db.Rooms.SingleOrDefaultAsync(x => x.Id == id && !x.IsArchived);
+     if (room == null) return NotFound();
+     if (r.PropertyId != room.PropertyId || !r.IsValid)
+         return BadRequest("Check property, capacity, layout, photos and rent.");
+     if (await db.Residents.AnyAsync(a => a.RoomId == id && a.Status == "Active" && a.Bed > r.Capacity)
+         || await db.BedHolds.AnyAsync(h => h.RoomId == id && h.Bed > r.Capacity))
+         return Conflict("Transfer residents or release held beds before reducing capacity.");
+     r.Apply(room);
+     await db.SaveChangesAsync();
+     return Ok(room);
+ }
  [HttpPatch("residents/{id:int}")] public async Task<IActionResult> Profile(int id,ProfileInput r){
  var x=await db.Residents.SingleOrDefaultAsync(x=>x.Id==id&&x.Status=="Active");if(x==null)return NotFound();
  x.Name=r.Name.Trim();x.Phone=r.Phone.Trim();x.Email=r.Email;x.Organization=r.Organization??"";x.EmergencyContact=r.EmergencyContact??"";await db.SaveChangesAsync();return Ok(x);}
@@ -38,9 +48,10 @@ public sealed class CrudController(NestStayDbContext db):ControllerBase {
  var x=await db.Properties.SingleOrDefaultAsync(x=>x.Id==id);if(x==null)return NotFound();
  if(await db.Rooms.AnyAsync(r=>r.PropertyId==id&&!r.IsArchived))return Conflict("Archive rooms first");
  x.IsArchived=true;await db.SaveChangesAsync();return NoContent();}
- [HttpDelete("rooms/{id:int}")] public async Task<IActionResult> CloseRoom(int id){
+ [Authorize(Roles="Owner,SuperAdmin"),HttpDelete("rooms/{id:int}")] public async Task<IActionResult> CloseRoom(int id){
  var x=await db.Rooms.SingleOrDefaultAsync(x=>x.Id==id);if(x==null)return NotFound();
  if(await db.Residents.AnyAsync(r=>r.RoomId==id&&r.Status=="Active"))return Conflict("Room occupied");
+ if(await db.BedHolds.AnyAsync(h=>h.RoomId==id))return Conflict("Release held beds first.");
  x.IsArchived=true;await db.SaveChangesAsync();return NoContent();}
 }
 public record ProfileInput(string Name,string Phone,string? Email,string? Organization,string? EmergencyContact);

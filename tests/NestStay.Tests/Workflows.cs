@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Data.SqlClient;
 using Npgsql;
 using NestStay.Domain;
@@ -94,12 +95,120 @@ public class Workflows(SqlFixture api):IClassFixture<SqlFixture>{
  var own=(await Call("resident/dashboard"))["transfers"]!.AsArray();Assert.NotEmpty(own);
  }
  [Fact]public async Task Anonymous()=>await Call("properties",null,401);
+ [Fact]
+ public async Task UpgradeRetainsExistingBed()
+ {
+     using var scope = api.Services.CreateScope();
+     var source = scope.ServiceProvider.GetRequiredService<NestStayDbContext>();
+     var options = new DbContextOptionsBuilder<NestStayDbContext>();
+     string database = "neststay_upgrade_" + Guid.NewGuid().ToString("N");
+     if (source.Database.IsNpgsql())
+     {
+         var pg = new NpgsqlConnectionStringBuilder(source.Database.GetConnectionString()) { Database = database };
+         options.UseNpgsql(pg.ConnectionString, sql => sql.MigrationsAssembly("NestStay.PostgresMigrations"));
+     }
+     else
+     {
+         var sql = new SqlConnectionStringBuilder(source.Database.GetConnectionString()) { InitialCatalog = database };
+         options.UseSqlServer(sql.ConnectionString);
+     }
+     await using var db = new NestStayDbContext(options.Options,
+         scope.ServiceProvider.GetRequiredService<NestStay.Application.ITenantContext>());
+     await db.Database.MigrateAsync(source.Database.IsNpgsql() ? "InitialPostgres" : "ResidentPortal");
+     await db.Database.ExecuteSqlInterpolatedAsync($"""
+         INSERT INTO "Properties" ("Name", "Location", "Gender", "TenantId", "IsArchived")
+             VALUES ('Court', 'City', 'Co-living', 1, {false});
+         INSERT INTO "Rooms" ("Number", "Floor", "PropertyId", "Capacity", "Rent", "IsAc", "TenantId", "IsArchived")
+             VALUES ('101', 1, 1, 3, 9000, {true}, 1, {false});
+         INSERT INTO "Residents" ("Name", "Phone", "RoomId", "Bed", "JoinedOn", "Rent", "Deposit", "Status",
+             "Organization", "EmergencyContact", "Damage", "ApplyRent", "Refund", "TenantId")
+             VALUES ('Current resident', '9000000000', 1, 2, '2025-01-01', 9000, 15000, 'Active', '', '', 0, 0, 0, 1);
+         """);
+     await db.Database.MigrateAsync();
+     var resident = await db.Residents.IgnoreQueryFilters().SingleAsync();
+     Assert.Equal(2, resident.Bed);
+     Assert.Equal(15000m, resident.Deposit);
+     var room = await db.Rooms.IgnoreQueryFilters().SingleAsync();
+     Assert.Equal(room.Id, resident.RoomId);
+     Assert.Equal("Auto", room.Layout);
+     var entry = await db.BedEvents.IgnoreQueryFilters().SingleAsync();
+     Assert.Equal(resident.Id, entry.ResidentId);
+     Assert.Equal(resident.Bed, entry.Bed);
+ }
+ [Fact]
+ public async Task FloorPlanLifecycle()
+ {
+     // Keep the financial assertions independent of the shared demo tenant.
+     const string email = "beds@example.test";
+     await Call("auth/signup", new { name="Owner", workspace="Garden", email, password="NestStay@123" }, 204);
+     await Login(email);
+     int propertyId = (int)(await Call("properties", new { name="Garden", location="City" }, 201))["id"]!;
+     var room = new { propertyId, number="301", floor=3, capacity=6, rent=5000, isAc=true };
+     int roomId = (int)(await Call("rooms", room, 201))["id"]!;
+     var admission = new { name="Guest", phone="1234567890", roomId, bed=1, joinedOn=today, deposit=5000 };
+     var attempts = await Task.WhenAll(Enumerable.Range(0,2)
+         .Select(_ => client.PostAsJsonAsync("/api/residents", admission)));
+     Assert.Equal(new[] { 201,409 }, attempts.Select(x => (int)x.StatusCode).Order().ToArray());
+     var created = await attempts.Single(x => x.IsSuccessStatusCode).Content.ReadFromJsonAsync<JsonNode>();
+     var id = (int)created!["id"]!;
+     var transferRequest = await Call("records/transfers", new
+     {
+         residentId = id,
+         data = new { roomId=roomId.ToString(), bed="2", reason="More light" }
+     }, 201);
+     var changes = new[] { "Maintenance", "Inactive", "Reserved" };
+     for (int i=0; i<changes.Length; i++)
+     {
+         int bed = i+2;
+         await Call($"rooms/{roomId}/beds/{bed}", new { status=changes[i], note="Test", previousStatus="Available", previousNote="" },204,"PUT");
+         await Call("residents", admission with { bed = bed },409);
+         await Call($"residents/{id}/transfer", new { roomId,bed,rent=5000 },409);
+     }
+     await Call("records/transfers/" + transferRequest["id"],new { status="Approved" },409,"PATCH");
+     await Call($"rooms/{roomId}/beds/4",new { status="Available", note="", previousStatus="Reserved", previousNote="Old" },409,"PUT");
+     await Call($"admin/rooms/{roomId}",room with { capacity=3 },409,"PATCH");
+     await Call($"admin/rooms/{roomId}",new { propertyId, number="302", floor=4, capacity=6, rent=5500,
+         isAc=true, side="North", position=2, layout="Paired", amenities="WiFi", photos=new[]{"https://example.test/room.jpg"} },200,"PATCH");
+     var dashboard = await Call("dashboard");
+     var plan = dashboard["floorPlan"]!;
+     Assert.Equal(2,(int)dashboard["available"]!);
+     Assert.Equal(16.7m,(decimal)dashboard["occupancy"]!);
+     Assert.Equal(5000,(decimal)plan["expectedRent"]!);
+     Assert.Equal(5000,(decimal)plan["outstanding"]!);
+     Assert.Equal(2, (int)(await Call("rooms"))[0]!["available"]!);
+     Assert.Equal("North",plan["rooms"]![0]!["side"]!.ToString());
+     Assert.Equal(id,(int)plan["rooms"]![0]!["beds"]![0]!["residentId"]!);
+     var departure = DateTime.UtcNow.AddDays(10).ToString("yyyy-MM-dd");
+     await Call($"residents/{id}/stay",new { expectedVacating=departure },204,"PATCH");
+     Assert.Equal(departure,(await Call($"residents/{id}/stay"))["expectedVacating"]!.ToString());
+     await Call($"rooms/{roomId}/beds/4",new { status="Available", note="", previousStatus="Reserved", previousNote="Test" },204,"PUT");
+     await Call($"residents/{id}/transfer",new {roomId,bed=4,rent=5500});
+     await Call($"residents/{id}/checkout",new { checkoutDate=today, applyRent=5000,refund=0 });
+     Assert.Equal(4,(int)(await Call("dashboard"))["available"]!);
+     var history = await Call($"rooms/{roomId}/history");
+     Assert.Equal("Checked out", history[0]!["action"]!.ToString());
+     Assert.Equal(8, history.AsArray().Count);
+     Assert.NotEmpty((await Call("admin/audit?module=rooms"))["items"]!.AsArray());
+     var race = await Task.WhenAll(
+         client.PostAsJsonAsync("/api/residents",admission),
+         client.PutAsJsonAsync($"/api/rooms/{roomId}/beds/1", new { status="Reserved", note="Hold", previousStatus="Available", previousNote="" }));
+     Assert.Single(race, x => x.IsSuccessStatusCode);
+     Assert.Single(race, x => (int)x.StatusCode == 409);
+     await Login();
+     await Call($"rooms/{roomId}/history",null,404);
+     await Call($"residents/{id}/stay",null,404);
+     await Call($"rooms/{roomId}/beds/5", new { status="Inactive", note="", previousStatus="Available", previousNote="" },404,"PUT");
+     Assert.DoesNotContain((await Call("dashboard"))["floorPlan"]!["rooms"]!.AsArray(), x => (int)x!["id"]! == roomId);
+ }
  [Fact]public async Task ResidentPortalAndIsolation(){
  var response=await client.PostAsJsonAsync("/api/auth/login",new{email="resident@neststay.local",password="Resident@123"});
  if(response.StatusCode==System.Net.HttpStatusCode.Unauthorized)response=await client.PostAsJsonAsync("/api/auth/login",new{email="resident@neststay.local",password="ResidentChanged@123"});
  Assert.Equal(System.Net.HttpStatusCode.OK,response.StatusCode);
  var auth=await response.Content.ReadFromJsonAsync<JsonNode>();client.DefaultRequestHeaders.Authorization=new("Bearer",auth!["accessToken"]!.ToString());
  Assert.Equal("Resident",(await Call("auth/me"))["role"]!.ToString());
+ await Call("rooms/1/history",null,403);
+ await Call("residents/1/stay",null,403);
+ await Call("rooms/1/beds/2",new { status="Inactive",note="",previousStatus="Available",previousNote="" },403,"PUT");
  await Call("dashboard",null,403);await Call("residents",null,403);await Call("admin/audit",null,403);
  if((bool)auth["user"]!["mustChangePassword"]!)await Call("resident/dashboard",null,404);
  }

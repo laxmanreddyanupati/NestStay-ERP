@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import "@fontsource-variable/dm-sans";
 import "@fontsource-variable/fraunces";
 import "./styles.css";
+import FloorPlan, { OccupancyCharts } from "./FloorPlan";
 import {
   request,
   login,
@@ -12,6 +13,7 @@ import {
 } from "./api";
 
 type IconName =
+  | "plan"
   | "grid"
   | "users"
   | "building"
@@ -33,6 +35,7 @@ type IconName =
   | "alert";
 const Icon = ({ name, size = 18 }: { name: IconName; size?: number }) => {
   const paths: Record<IconName, string> = {
+    plan: "M3 3h18v18H3zM3 12h7m4 0h7M10 3v6m4 6v6",
     grid: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z",
     users:
       "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75",
@@ -344,6 +347,7 @@ const groups: [string, string[], IconName[]][] = [
     "Workspace",
     [
       "Overview",
+      "Floor plan",
       "Properties",
       "Rooms",
       "Residents",
@@ -351,7 +355,7 @@ const groups: [string, string[], IconName[]][] = [
       "Move-outs",
       "Transfers",
     ],
-    ["grid", "building", "building", "users", "calendar", "arrow", "arrow"],
+    ["grid", "plan", "building", "building", "users", "calendar", "arrow", "arrow"],
   ],
   [
     "Finance",
@@ -1059,6 +1063,13 @@ function Workspace({ logout }: { logout: () => void }) {
             <p>Loading workspace…</p>
           ) : page === "Overview" ? (
             <Overview data={data} go={go} />
+          ) : page === "Floor plan" ? (
+            <FloorPlan
+              data={data.dashboard.floorPlan}
+              owner={data.canAudit}
+              go={go}
+              refresh={() => refresh(value => value + 1)}
+            />
           ) : (
             <Module
               key={page}
@@ -1112,10 +1123,14 @@ function Overview({
             active {d.activeResidents === 1 ? "resident" : "residents"}
           </p>
         </div>
-        <button className="primary" onClick={() => go("Residents", true)}>
-          <Icon name="plus" />
-          Add resident
-        </button>
+        <div className="tools">
+          <button onClick={() => go("Residents", true)}>
+            <Icon name="plus" /> Add resident
+          </button>
+          <button className="primary" onClick={() => go("Floor plan")}>
+            <Icon name="plan" /> Open floor plan
+          </button>
+        </div>
       </div>
       <section className="kpis">
         <Kpi
@@ -1151,9 +1166,10 @@ function Overview({
           tone="indigo"
         />
       </section>
+      <OccupancyCharts data={d.floorPlan} />
       <div className="grid-main">
         <section className="card panel">
-          <h2>Bed occupancy</h2>
+          <h2>Occupancy by property</h2>
           {!d.properties && <p>No properties yet</p>}
           {properties
             .filter((p) => !p.isArchived)
@@ -1175,7 +1191,7 @@ function Overview({
                 </div>
               );
             })}
-          <button className="link" onClick={() => go("Rooms")}>
+          <button className="link" onClick={() => go("Floor plan")}>
             View rooms →
           </button>
         </section>
@@ -1360,7 +1376,7 @@ function Module(props: Props) {
           "Checkout",
           ...(data.canAudit ? ["Manage login"] : []),
         );
-      if (page === "Properties" || page === "Rooms")
+      if (page === "Properties" || (page === "Rooms" && data.canAudit))
         names.push("Edit", "Archive");
       if (page === "Transfers") {
         if (row.status === "Requested") names.push("Status");
@@ -1416,7 +1432,7 @@ function Module(props: Props) {
           >
             {audit ? "Export page" : "Export CSV"}
           </button>
-          {!!spec.fields.length && (
+          {!!spec.fields.length && (page !== "Rooms" || data.canAudit) && (
             <button
               className="primary"
               onClick={() => setTask({ action: "Add" })}
@@ -1678,16 +1694,9 @@ function Editor({
           r.name + " · " + r.property + " / " + r.room + " / " + r.bed,
         ]);
     if (key === "bed")
-      choices = Array.from({ length: Number(room?.capacity ?? 0) }, (_, i) =>
-        String(i + 1),
-      )
-        .filter(
-          (b) =>
-            !data.residents.some(
-              (r) => active(r) && r.roomId === room?.id && String(r.bed) === b,
-            ),
-        )
-        .map((v) => [v, v]);
+      choices = (data.dashboard.floorPlan.rooms.find(r => r.id === room?.id)?.beds ?? [])
+        .filter(bed => bed.status === "Available")
+        .map(bed => [String(bed.number), String(bed.number)]);
     const required =
       ![
         "email",

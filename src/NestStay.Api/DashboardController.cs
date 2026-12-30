@@ -1,7 +1,70 @@
-using Microsoft.AspNetCore.Authorization; using Microsoft.AspNetCore.Mvc; using Microsoft.EntityFrameworkCore; using NestStay.Infrastructure;
+using System.Text.Json;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using NestStay.Infrastructure;
+
 namespace NestStay.Api;
-[ApiController,Route("api/dashboard"),Authorize(Roles="Owner,Manager,SuperAdmin")]
-public sealed class DashboardController(NestStayDbContext db):ControllerBase
+
+[ApiController, Route("api/dashboard"), Authorize(Roles = "Owner,Manager,SuperAdmin")]
+public sealed class DashboardController(NestStayDbContext db) : ControllerBase
 {
- [HttpGet] public async Task<IActionResult> Get(){var rooms=await db.Rooms.Where(x=>!x.IsArchived).Include(x=>x.Residents).Include(x=>x.Property).ToListAsync();var residents=await db.Residents.CountAsync(x=>x.Status=="Active");var capacity=rooms.Sum(x=>x.Capacity);var occupied=rooms.Sum(x=>x.Residents.Count(x=>x.Status=="Active"));var invoices=await db.Invoices.Include(x=>x.Payments).ToListAsync();return Ok(new{properties=await db.Properties.CountAsync(x=>!x.IsArchived),rooms=rooms.Count,beds=capacity,occupied,available=capacity-occupied,occupancy=capacity==0?0:Math.Round(occupied*100m/capacity,1),activeResidents=residents,monthlyCollections=invoices.SelectMany(x=>x.Payments).Where(x=>x.PaidOn.ToString("yyyy-MM")==DateTime.UtcNow.AddMinutes(330).ToString("yyyy-MM")).Sum(x=>x.Amount),pendingDues=invoices.Sum(x=>Math.Max(0,x.Amount-x.Payments.Sum(p=>p.Amount))),propertiesList=rooms.GroupBy(x=>x.Property).Select(g=>new{g.Key!.Id,g.Key.Name,g.Key.Location,rooms=g.Count(),beds=g.Sum(x=>x.Capacity),occupied=g.Sum(x=>x.Residents.Count(r=>r.Status=="Active"))})});}
+    [HttpGet]
+    public async Task<IActionResult> Get()
+    {
+        var properties = await db.Properties.Where(p => !p.IsArchived).OrderBy(p => p.Name)
+            .Select(p => new { p.Id, p.Name, p.Location }).ToListAsync();
+        var rooms = await db.Rooms.Where(r => !r.IsArchived && !r.Property!.IsArchived)
+            .OrderBy(r => r.PropertyId).ThenBy(r => r.Floor).ThenBy(r => r.Position).ThenBy(r => r.Number)
+            .Select(r => new
+            {
+                r.Id, r.PropertyId, property = r.Property!.Name, r.Number, r.Floor, r.Capacity, r.Rent,
+                r.IsAc, r.Side, r.Position, r.Layout, r.Amenities, r.PhotosJson,
+                people = r.Residents.Where(x => x.Status == "Active").Select(x => new { x.Id, x.Name, x.Bed }).ToList(),
+                holds = db.BedHolds.Where(h => h.RoomId == r.Id).Select(h => new { h.Bed, h.Status, h.Note }).ToList()
+            }).AsSingleQuery().ToListAsync();
+        var planRooms = rooms.Select(r => new
+        {
+            r.Id, r.PropertyId, r.property, r.Number, r.Floor, r.Capacity, r.Rent, r.IsAc,
+            r.Side, r.Position, r.Layout, r.Amenities, photos = JsonSerializer.Deserialize<string[]>(r.PhotosJson),
+            beds = Enumerable.Range(1, r.Capacity).Select(number =>
+            {
+                var person = r.people.FirstOrDefault(x => x.Bed == number);
+                var hold = r.holds.FirstOrDefault(x => x.Bed == number);
+                return new
+                {
+                    number, status = person != null ? "Occupied" : hold?.Status ?? "Available",
+                    residentId = person?.Id, residentName = person?.Name, note = hold?.Note ?? ""
+                };
+            }).ToArray()
+        }).ToArray();
+        var beds = planRooms.SelectMany(r => r.beds).ToArray();
+        var occupied = beds.Count(b => b.status == "Occupied");
+        var rents = await db.Residents.Where(x => x.Status == "Active").Select(x => x.Rent).ToListAsync();
+        var month = DateTime.UtcNow.AddMinutes(330).ToString("yyyy-MM");
+        var invoices = await db.Invoices.Select(i => new
+        {
+            balance = i.Amount - i.Payments.Sum(p => p.Amount)
+        }).ToListAsync();
+        var pendingDues = invoices.Sum(i => Math.Max(0, i.balance));
+        var monthStart = DateOnly.ParseExact(month + "-01", "yyyy-MM-dd");
+        var nextMonth = monthStart.AddMonths(1);
+        var monthlyCollections = await db.Payments.Where(p => p.PaidOn >= monthStart && p.PaidOn < nextMonth)
+            .SumAsync(p => p.Amount);
+        return Ok(new
+        {
+            properties = properties.Count, rooms = rooms.Count, beds = beds.Length, occupied,
+            available = beds.Count(b => b.status == "Available"),
+            occupancy = beds.Length == 0 ? 0 : Math.Round(occupied * 100m / beds.Length, 1),
+            activeResidents = rents.Count, monthlyCollections, pendingDues,
+            propertiesList = properties.Select(p =>
+            {
+                var list = rooms.Where(r => r.PropertyId == p.Id).ToList();
+                return new { p.Id, p.Name, p.Location, rooms = list.Count, beds = list.Sum(r => r.Capacity),
+                    occupied = list.Sum(r => r.people.Count()) };
+            }),
+            floorPlan = new { properties, rooms = planRooms, activeResidents = rents.Count,
+                expectedRent = rents.Sum(), outstanding = pendingDues }
+        });
+    }
 }

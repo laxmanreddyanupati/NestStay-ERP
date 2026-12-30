@@ -4,6 +4,18 @@ NestStay has a React/Vite static frontend and an ASP.NET Core 10 Docker API. Ren
 
 Free services can sleep and have usage limits. Check current [Render free limits](https://render.com/docs/free) and [Neon plans](https://neon.com/pricing) before deployment. This repository creates no cloud resources or paid add-ons.
 
+## Floor plan and bed availability
+
+Open **Floor plan** from the dashboard. Select a floor and filter rooms by bed status. A room appears if at least one bed matches. Select a bed to see its details or use the room settings to change the layout.
+
+Only **Available** beds can accept a resident. To convert a reservation into a stay, select the reserved bed, choose **Release bed**, then select the available bed and choose **Allocate bed**. Owners and super admins can also block and release beds for maintenance or mark them inactive.
+
+Occupancy divides occupied beds by total room capacity. Reserved, maintenance and inactive beds count toward capacity but are unavailable for allocation. For example, a four-bed room with two residents and one reservation has 50% occupancy and one available bed.
+
+Before deploying this version, apply the **FloorPlan** migration to the target database. PostgreSQL uses `20261229165411_FloorPlan` and SQL Server uses `20261229165359_FloorPlan`. Follow the PostgreSQL instructions below for Render. Deploy the updated API before the frontend because the dashboard now expects floor plan data.
+
+To check the workflow locally, run the development API on port 5050 with a disposable database and point the frontend at that API. Run `npm run e2e -- --grep "Graphical floor plan"` with Chrome installed. The test creates a workspace and leaves its sample records in the database.
+
 ## Render Blueprint
 
 Connect this GitHub repository as a Render Blueprint using `render.yaml`. It defines:

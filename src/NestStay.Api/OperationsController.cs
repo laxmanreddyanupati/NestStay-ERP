@@ -5,12 +5,78 @@ public sealed class OperationsController(NestStayDbContext db,Microsoft.AspNetCo
 {
  [HttpGet("properties")] public async Task<IActionResult> Properties()=>Ok(await db.Properties.Include(x=>x.Rooms).OrderBy(x=>x.Name).ToListAsync());
  [HttpPost("properties")] public async Task<IActionResult> AddProperty(PropertyRequest r){if(r.Gender is not ("Men" or "Women" or "Co-living")||r.Name.Length>120||r.Location.Length>300||string.IsNullOrWhiteSpace(r.Name)||string.IsNullOrWhiteSpace(r.Location))return BadRequest("Name and location are required");var p=new Property{Name=r.Name.Trim(),Location=r.Location.Trim(),Gender=r.Gender};db.Properties.Add(p);await db.SaveChangesAsync();return Created($"/api/properties/{p.Id}",p);}
- [HttpGet("rooms")] public async Task<IActionResult> Rooms()=>Ok(await db.Rooms.Include(x=>x.Property).Include(x=>x.Residents).OrderBy(x=>x.Property!.Name).ThenBy(x=>x.Number).Select(x=>new{ x.Id,x.IsArchived,x.PropertyId,property=x.Property!.Name,x.Number,x.Floor,x.Capacity,x.Rent,x.IsAc,occupied=x.Residents.Count(r=>r.Status=="Active"),available=x.Capacity-x.Residents.Count(r=>r.Status=="Active")}).ToListAsync());
- [HttpPost("rooms")] public async Task<IActionResult> AddRoom(RoomRequest r){if(!Money(r.Rent)||r.Number.Length>40||r.Floor>100||r.Capacity<1||r.Capacity>10||r.Floor<0||r.Rent<0)return BadRequest("Invalid room values");if(!await db.Properties.AnyAsync(x=>!x.IsArchived&&x.Id==r.PropertyId))return NotFound("Property not found");if(await db.Rooms.AnyAsync(x=>x.PropertyId==r.PropertyId&&x.Number==r.Number))return Conflict("Room already exists");var room=new Room{PropertyId=r.PropertyId,Number=r.Number.Trim(),Floor=r.Floor,Capacity=r.Capacity,Rent=r.Rent,IsAc=r.IsAc};db.Rooms.Add(room);await db.SaveChangesAsync();return Created($"/api/rooms/{room.Id}",room);}
+ [HttpGet("rooms")] public async Task<IActionResult> Rooms()=>Ok(await db.Rooms.Include(x=>x.Property).Include(x=>x.Residents).OrderBy(x=>x.Property!.Name).ThenBy(x=>x.Number).Select(x=>new{ x.Id,x.IsArchived,x.PropertyId,property=x.Property!.Name,x.Number,x.Floor,x.Capacity,x.Rent,x.IsAc,occupied=x.Residents.Count(r=>r.Status=="Active"),available=x.Capacity-x.Residents.Count(r=>r.Status=="Active")-db.BedHolds.Count(h=>h.RoomId==x.Id)}).ToListAsync());
+ [Authorize(Roles="Owner,SuperAdmin"), HttpPost("rooms")]
+ public async Task<IActionResult> AddRoom(RoomRequest r)
+ {
+     if (!r.IsValid) return BadRequest("Check the room number, floor, layout, capacity, photos and rent.");
+     if (!await db.Properties.AnyAsync(x => !x.IsArchived && x.Id == r.PropertyId)) return NotFound("Property not found");
+     if (await db.Rooms.AnyAsync(x => x.PropertyId == r.PropertyId && x.Number == r.Number.Trim()))
+         return Conflict("Room already exists");
+     var room = new Room { PropertyId = r.PropertyId };
+     r.Apply(room);
+     db.Rooms.Add(room);
+     await db.SaveChangesAsync();
+     return Created($"/api/rooms/{room.Id}", room);
+ }
  [HttpGet("residents")] public async Task<IActionResult> Residents()=>Ok(await db.Residents.Include(x=>x.Room).ThenInclude(x=>x!.Property).Include(x=>x.User).OrderBy(x=>x.Name).Select(x=>new{x.Id,x.Name,x.Phone,x.Email,x.Organization,x.EmergencyContact,x.ApplyRent,x.Damage,x.Refund,x.CheckoutDate,x.JoinedOn,x.Rent,x.Deposit,x.Status,x.RoomId,x.Bed,room=x.Room!.Number,property=x.Room.Property!.Name,portalEnabled=x.User!=null&&(x.User.LockoutEnd==null||x.User.LockoutEnd<DateTimeOffset.UtcNow)}).ToListAsync());
  [Authorize(Roles="Owner,SuperAdmin"),HttpPost("residents/{id:int}/portal")] public async Task<IActionResult> SetPortal(int id,PortalAccess r){var x=await db.Residents.Include(x=>x.User).SingleOrDefaultAsync(x=>x.Id==id);if(x is null||x.Status!="Active")return NotFound();if(x.User!=null){await users.SetAuthenticationTokenAsync(x.User,"NestStay","SessionVersion",Guid.NewGuid().ToString("N"));}if(x.User is not null&&!r.Enabled){x.User.LockoutEnabled=true;x.User.LockoutEnd=DateTimeOffset.MaxValue;var tokens=await db.RefreshTokens.Where(t=>t.UserId==x.User.Id&&t.RevokedAt==null).ToListAsync();foreach(var t in tokens)t.RevokedAt=DateTimeOffset.UtcNow;await db.SaveChangesAsync();return NoContent();}if(string.IsNullOrWhiteSpace(x.Email)||string.IsNullOrWhiteSpace(r.TemporaryPassword)||r.TemporaryPassword.Length<12)return BadRequest("Resident email and a password with at least 12 characters are required.");if(x.User is not null){var token=await users.GeneratePasswordResetTokenAsync(x.User);var reset=await users.ResetPasswordAsync(x.User,token,r.TemporaryPassword);if(!reset.Succeeded)return BadRequest(string.Join("; ",reset.Errors.Select(e=>e.Description)));x.User.LockoutEnd=null;x.User.LockoutEnabled=false;x.User.MustChangePassword=true;await db.RefreshTokens.Where(t=>t.UserId==x.User.Id&&t.RevokedAt==null).ExecuteUpdateAsync(set=>set.SetProperty(t=>t.RevokedAt,DateTimeOffset.UtcNow));await users.UpdateAsync(x.User);return Ok(new{enabled=true,reset=true});}var u=new AppUser{UserName=x.Email,Email=x.Email,Name=x.Name,PhoneNumber=x.Phone,Role="Resident",TenantId=x.TenantId,ResidentId=x.Id,EmailConfirmed=true,MustChangePassword=true};var result=await users.CreateAsync(u,r.TemporaryPassword);return result.Succeeded?Ok(new{enabled=true}):BadRequest(string.Join("; ",result.Errors.Select(e=>e.Description)));}
- [HttpPost("residents")] public async Task<IActionResult> Admit(AdmissionRequest r){if(!await db.Rooms.AnyAsync(x=>!x.IsArchived&&x.Id==r.RoomId&&r.Bed>=1&&r.Bed<=x.Capacity))return BadRequest("Invalid room or bed");if(await db.Residents.AnyAsync(x=>x.RoomId==r.RoomId&&x.Bed==r.Bed&&x.Status=="Active"))return Conflict("Bed is already occupied");if(r.JoinedOn>DateOnly.FromDateTime(DateTime.UtcNow))return BadRequest("Joining date cannot be in the future");var room=await db.Rooms.FindAsync(r.RoomId);if(!Money(r.Deposit)||!Money(r.Rent??0)||r.JoinedOn==default)return BadRequest();if(r.PortalEnabled&&!User.IsInRole("Owner")&&!User.IsInRole("SuperAdmin"))return Forbid();if(r.PortalEnabled&&(string.IsNullOrWhiteSpace(r.Email)||string.IsNullOrWhiteSpace(r.TemporaryPassword)||r.TemporaryPassword.Length<12))return BadRequest("Portal access requires an email and a password of at least 12 characters.");var resident=new Resident{Name=r.Name.Trim(),Phone=r.Phone.Trim(),Email=r.Email,RoomId=r.RoomId,Bed=r.Bed,JoinedOn=r.JoinedOn,Rent=r.Rent??room!.Rent,Deposit=r.Deposit,Status="Active",Organization=r.Organization??"",EmergencyContact=r.EmergencyContact??""};db.Residents.Add(resident);await db.SaveChangesAsync();if(r.PortalEnabled){var account=new AppUser{UserName=r.Email,Email=r.Email,Name=resident.Name,PhoneNumber=resident.Phone,Role="Resident",TenantId=resident.TenantId,ResidentId=resident.Id,EmailConfirmed=true,MustChangePassword=true};var created=await users.CreateAsync(account,r.TemporaryPassword!);if(!created.Succeeded){db.Residents.Remove(resident);await db.SaveChangesAsync();return Conflict(string.Join("; ",created.Errors.Select(x=>x.Description)));}}db.Invoices.Add(new Invoice{ResidentId=resident.Id,Month=r.JoinedOn.ToString("yyyy-MM"),DueDate=r.JoinedOn,Amount=resident.Rent});await db.SaveChangesAsync();Entry(resident.Id,"Collection",resident.Deposit);await db.SaveChangesAsync();return Created($"/api/residents/{resident.Id}",new{id=resident.Id,portalEnabled=r.PortalEnabled});}
- [HttpPost("residents/{id:int}/transfer")] public async Task<IActionResult> Transfer(int id,TransferRequest r){var resident=await db.Residents.SingleOrDefaultAsync(x=>x.Id==id&&x.Status=="Active");if(resident is null)return NotFound();if(await db.Residents.AnyAsync(x=>x.RoomId==r.RoomId&&x.Bed==r.Bed&&x.Status=="Active"&&x.Id!=id))return Conflict("Bed is already occupied");if(!await db.Rooms.AnyAsync(x=>!x.IsArchived&&x.Id==r.RoomId&&r.Bed>=1&&r.Bed<=x.Capacity))return BadRequest("Invalid room or bed");if(!Money(r.Rent))return BadRequest();resident.RoomId=r.RoomId;resident.Bed=r.Bed;resident.Rent=r.Rent;await db.SaveChangesAsync();return Ok(resident);}
+ [HttpPost("residents")]
+ public async Task<IActionResult> Admit(AdmissionRequest r)
+ {
+     var room = await db.Rooms.SingleOrDefaultAsync(x => !x.IsArchived && x.Id == r.RoomId);
+     if (room == null || r.Bed < 1 || r.Bed > room.Capacity) return BadRequest("Invalid room or bed");
+     if (await db.Unavailable(r.RoomId, r.Bed)) return Conflict("Bed is occupied or unavailable.");
+     if (r.JoinedOn == default || r.JoinedOn > Today || r.ExpectedVacating < Today)
+         return BadRequest("Check joining and departure dates.");
+     if (!Money(r.Deposit) || !Money(r.Rent ?? 0) || string.IsNullOrWhiteSpace(r.Name) ||
+         string.IsNullOrWhiteSpace(r.Phone) || r.PhotoUrl != null && !BedInventory.ValidPhoto(r.PhotoUrl))
+         return BadRequest("Check resident details, photo URL and amounts.");
+     if (r.PortalEnabled && !User.IsInRole("Owner") && !User.IsInRole("SuperAdmin")) return Forbid();
+     if (r.PortalEnabled && (string.IsNullOrWhiteSpace(r.Email) || string.IsNullOrWhiteSpace(r.TemporaryPassword)
+         || r.TemporaryPassword.Length < 12)) return BadRequest("Portal access requires an email and a password of at least 12 characters.");
+     var resident = new Resident
+     {
+         Name = r.Name.Trim(), Phone = r.Phone.Trim(), Email = r.Email, RoomId = r.RoomId, Bed = r.Bed,
+         JoinedOn = r.JoinedOn, Rent = r.Rent ?? room.Rent, Deposit = r.Deposit, Status = "Active",
+         Organization = r.Organization ?? "", EmergencyContact = r.EmergencyContact ?? "",
+         PhotoUrl = r.PhotoUrl, ExpectedVacating = r.ExpectedVacating
+     };
+     db.Residents.Add(resident);
+     await db.SaveChangesAsync();
+     if (r.PortalEnabled)
+     {
+         var account = new AppUser
+         {
+             UserName = r.Email, Email = r.Email, Name = resident.Name, PhoneNumber = resident.Phone,
+             Role = "Resident", TenantId = resident.TenantId, ResidentId = resident.Id,
+             EmailConfirmed = true, MustChangePassword = true
+         };
+         var created = await users.CreateAsync(account, r.TemporaryPassword!);
+         if (!created.Succeeded) return Conflict(string.Join("; ", created.Errors.Select(x => x.Description)));
+     }
+     db.RecordBed(resident, "Admitted");
+     db.Invoices.Add(new Invoice
+     {
+         ResidentId = resident.Id, Month = r.JoinedOn.ToString("yyyy-MM"), DueDate = r.JoinedOn, Amount = resident.Rent
+     });
+     Entry(resident.Id, "Collection", resident.Deposit);
+     await db.SaveChangesAsync();
+     return Created($"/api/residents/{resident.Id}", new { id = resident.Id, portalEnabled = r.PortalEnabled });
+ }
+
+ [HttpPost("residents/{id:int}/transfer")]
+ public async Task<IActionResult> Transfer(int id, TransferRequest r)
+ {
+     var resident = await db.Residents.SingleOrDefaultAsync(x => x.Id == id && x.Status == "Active");
+     if (resident == null) return NotFound();
+     if (!Money(r.Rent) || !await db.Rooms.AnyAsync(x => !x.IsArchived && x.Id == r.RoomId && r.Bed >= 1 && r.Bed <= x.Capacity))
+         return BadRequest("Invalid room, bed or rent");
+     if (await db.Unavailable(r.RoomId, r.Bed)) return Conflict("Bed is occupied or unavailable.");
+     db.Move(resident, r.RoomId, r.Bed, r.Rent);
+     await db.SaveChangesAsync();
+     return Ok(resident);
+ }
  public static bool Money(decimal v)=>v>=0&&v<=10000000&&decimal.Round(v,2)==v;
  static DateOnly Today=>DateOnly.FromDateTime(DateTime.UtcNow.AddMinutes(330));
  void Entry(int id,string kind,decimal amount){if(amount>0)db.Ledger.Add(new DepositEntry{ResidentId=id,Kind=kind,Amount=amount});}
@@ -29,6 +95,7 @@ public sealed class OperationsController(NestStayDbContext db,Microsoft.AspNetCo
  var notices=await db.Records.Where(a=>a.ResidentId==id&&a.Module=="vacating"&&a.Status!="Archived"&&a.Status!="Rejected").ToListAsync();
  if(notices.Any(a=>a.Status!="Approved"))return Conflict("Approve pending notice first");
  foreach(var a in notices)a.Status="Completed";
+ db.RecordBed(x, "Checked out");
  x.Status="Checked out";x.CheckoutDate=r.CheckoutDate;x.Damage=r.Damage;x.Refund=r.Refund;x.ApplyRent=r.ApplyRent;
  Entry(id,"Damage",r.Damage);Entry(id,"Rent",r.ApplyRent);Entry(id,"Refund",r.Refund);
  await db.SaveChangesAsync();return Ok(x);}
@@ -78,10 +145,25 @@ public async Task<IActionResult> UpdateRecord(string module,int id,RecordUpdate 
  if(!Specs.TryGetValue(module,out var spec)||!spec.Statuses.Contains(r.Status)||x.Status is "Archived" or "Completed"||Array.IndexOf(spec.Statuses,r.Status)<=Array.IndexOf(spec.Statuses,x.Status)&&module!="staff"&&module!="inventory")return BadRequest("Invalid transition");
  if(r.Status=="Assigned"&&!JsonSerializer.Deserialize<Dictionary<string,string>>(x.DataJson)!.ContainsKey("assignee"))return BadRequest("Edit and assign staff first");
  if(module=="transfers"&&(x.Status!="Requested"||r.Status is not ("Approved" or "Rejected")))return Conflict("Transfer already reviewed or invalid decision");
- if(module=="transfers"&&r.Status=="Approved"){var d=JsonSerializer.Deserialize<Dictionary<string,string>>(x.DataJson)!;var roomId=int.Parse(d["roomId"]);var bed=int.Parse(d["bed"]);var resident=await db.Residents.SingleOrDefaultAsync(a=>a.Id==x.ResidentId&&a.Status=="Active");if(resident is null)return Conflict("Resident is no longer active.");if(await db.Residents.AnyAsync(a=>a.Id!=resident.Id&&a.RoomId==roomId&&a.Bed==bed&&a.Status=="Active"))return Conflict("Requested bed is no longer available.");var room=await db.Rooms.SingleOrDefaultAsync(a=>a.Id==roomId&&!a.IsArchived&&a.TenantId==resident.TenantId&&bed<=a.Capacity);if(room is null)return Conflict("Requested room is unavailable.");resident.RoomId=room.Id;resident.Bed=bed;resident.Rent=room.Rent;}x.Status=r.Status;await db.SaveChangesAsync();return Ok(x);}
+ if (module == "transfers" && r.Status == "Approved")
+ {
+     var fields = JsonSerializer.Deserialize<Dictionary<string,string>>(x.DataJson)!;
+     if (!int.TryParse(fields.GetValueOrDefault("roomId"), out var roomId) ||
+         !int.TryParse(fields.GetValueOrDefault("bed"), out var bed) || bed < 1)
+         return BadRequest("Invalid transfer destination.");
+     var resident = await db.Residents.SingleOrDefaultAsync(a => a.Id == x.ResidentId && a.Status == "Active");
+     if (resident == null) return Conflict("Resident is no longer active.");
+     var room = await db.Rooms.SingleOrDefaultAsync(a => a.Id == roomId && !a.IsArchived && bed <= a.Capacity);
+     if (room == null || await db.Unavailable(roomId, bed)) return Conflict("Requested bed is no longer available.");
+     db.Move(resident, room.Id, bed, room.Rent);
+ }
+ x.Status = r.Status;
+ await db.SaveChangesAsync();
+ return Ok(x);
+ }
  [HttpGet("reports/summary")] public async Task<IActionResult> Report(){var inv=await db.Invoices.Include(x=>x.Payments).ToListAsync();return Ok(new{income=inv.SelectMany(x=>x.Payments).Sum(x=>x.Amount),outstanding=inv.Sum(x=>x.Amount-x.Payments.Sum(p=>p.Amount)),invoices=inv.Count,activeResidents=await db.Residents.CountAsync(x=>x.Status=="Active"),properties=await db.Properties.CountAsync()});}
 }
-public sealed record PropertyRequest(string Name,string Location,string Gender="Co-living"); public sealed record RoomRequest(int PropertyId,string Number,int Floor,int Capacity,decimal Rent,bool IsAc); public sealed record AdmissionRequest(string Name,string Phone,string? Email,int RoomId,int Bed,DateOnly JoinedOn,decimal? Rent,decimal Deposit,string? Organization,string? EmergencyContact,bool PortalEnabled=false,string? TemporaryPassword=null); public sealed record TransferRequest(int RoomId,int Bed,decimal Rent); public sealed record CheckoutRequest(DateOnly CheckoutDate,decimal Refund,decimal Damage=0,decimal ApplyRent=0); public sealed record InvoiceRequest(string Month,DateOnly DueDate); public sealed record PaymentRequest(int InvoiceId,decimal Amount,string Method,DateOnly PaidOn,string? Reference); public sealed record RecordRequest(Dictionary<string,string> Data,int? ResidentId,string? Status,DateOnly? RecordDate); public sealed record RecordUpdate(string Status);
+public sealed record PropertyRequest(string Name,string Location,string Gender="Co-living"); public sealed record AdmissionRequest(string Name,string Phone,string? Email,int RoomId,int Bed,DateOnly JoinedOn,decimal? Rent,decimal Deposit,string? Organization,string? EmergencyContact,bool PortalEnabled=false,string? TemporaryPassword=null,string? PhotoUrl=null,DateOnly? ExpectedVacating=null); public sealed record TransferRequest(int RoomId,int Bed,decimal Rent); public sealed record CheckoutRequest(DateOnly CheckoutDate,decimal Refund,decimal Damage=0,decimal ApplyRent=0); public sealed record InvoiceRequest(string Month,DateOnly DueDate); public sealed record PaymentRequest(int InvoiceId,decimal Amount,string Method,DateOnly PaidOn,string? Reference); public sealed record RecordRequest(Dictionary<string,string> Data,int? ResidentId,string? Status,DateOnly? RecordDate); public sealed record RecordUpdate(string Status);
 public record Collection(decimal Amount);
 public record PortalAccess(bool Enabled,string? TemporaryPassword);
 public record Spec(string[] Fields,string[] Statuses);

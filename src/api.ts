@@ -1,4 +1,5 @@
 ﻿export type DashboardData = {
+  floorPlan: import("./floorTypes").FloorData;
   properties: number;
   rooms: number;
   beds: number;

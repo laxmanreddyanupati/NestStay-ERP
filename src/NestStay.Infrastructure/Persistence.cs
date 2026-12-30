@@ -9,9 +9,20 @@ namespace NestStay.Infrastructure;
 public sealed class NestStayDbContext(DbContextOptions<NestStayDbContext> options, ITenantContext tenant) : IdentityDbContext<AppUser,IdentityRole<int>,int,IdentityUserClaim<int>,IdentityUserRole<int>,IdentityUserLogin<int>,IdentityRoleClaim<int>,IdentityUserToken<int>>(options)
 {
     public DbSet<Tenant> Tenants => Set<Tenant>(); public DbSet<DepositEntry> Ledger => Set<DepositEntry>(); public DbSet<Property> Properties => Set<Property>(); public DbSet<Room> Rooms => Set<Room>(); public DbSet<Resident> Residents => Set<Resident>(); public DbSet<Invoice> Invoices => Set<Invoice>(); public DbSet<Payment> Payments => Set<Payment>(); public DbSet<OperationalRecord> Records => Set<OperationalRecord>(); public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>(); public DbSet<AuditEntry> AuditEntries => Set<AuditEntry>();
+    public DbSet<BedHold> BedHolds => Set<BedHold>();
+    public DbSet<BedEvent> BedEvents => Set<BedEvent>();
     protected override void OnModelCreating(ModelBuilder b)
     {
         base.OnModelCreating(b);
+        b.Entity<Room>().Property(x => x.Side).HasDefaultValue("Auto");
+        b.Entity<Room>().Property(x => x.Layout).HasDefaultValue("Auto");
+        b.Entity<Room>().Property(x => x.PhotosJson).HasDefaultValue("[]");
+        b.Entity<BedHold>().HasQueryFilter(x => x.TenantId == tenant.TenantId);
+        b.Entity<BedHold>().HasIndex(x => new { x.TenantId, x.RoomId, x.Bed }).IsUnique();
+        b.Entity<BedHold>().HasOne<Room>().WithMany().HasForeignKey(x => x.RoomId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<BedEvent>().HasQueryFilter(x => x.TenantId == tenant.TenantId);
+        b.Entity<BedEvent>().HasIndex(x => new { x.TenantId, x.RoomId, x.Id });
+        b.Entity<BedEvent>().HasOne<Room>().WithMany().HasForeignKey(x => x.RoomId).OnDelete(DeleteBehavior.Restrict);
  b.Entity<DepositEntry>().HasQueryFilter(x=>x.TenantId==tenant.TenantId);
  b.Entity<DepositEntry>().HasOne<Resident>().WithMany().HasForeignKey(x=>x.ResidentId).OnDelete(DeleteBehavior.Restrict);
  b.Entity<DepositEntry>().Property(x=>x.Amount).HasPrecision(18,2);
