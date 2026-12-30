@@ -78,16 +78,21 @@ app.MapGet("/ready", async (NestStayDbContext db, CancellationToken cancellation
         ? Results.Ok(new { status = "ready" })
         : Results.StatusCode(StatusCodes.Status503ServiceUnavailable));
 if(app.Environment.IsDevelopment()){using var scope=app.Services.CreateScope();var db=scope.ServiceProvider.GetRequiredService<NestStayDbContext>();await db.Database.MigrateAsync();await DevSeed.Seed(scope.ServiceProvider);}
-else if(app.Configuration.GetValue<bool>("DemoProvisioning:Enabled"))
+else
 {
+    using var scope=app.Services.CreateScope();
+    var db=scope.ServiceProvider.GetRequiredService<NestStayDbContext>();
+    await db.Database.MigrateAsync();
+    if(app.Configuration.GetValue<bool>("DemoProvisioning:Enabled"))
+    {
     var ownerEmail=app.Configuration["DemoProvisioning:OwnerEmail"];
     var ownerPassword=app.Configuration["DemoProvisioning:OwnerPassword"];
     var residentEmail=app.Configuration["DemoProvisioning:ResidentEmail"];
     var residentPassword=app.Configuration["DemoProvisioning:ResidentPassword"];
     if(new[]{ownerEmail,ownerPassword,residentEmail,residentPassword}.Any(string.IsNullOrWhiteSpace))throw new InvalidOperationException("Demo provisioning is enabled, but one or more DemoProvisioning credentials are missing.");
     if(ownerEmail!.EndsWith(".local",StringComparison.OrdinalIgnoreCase)||residentEmail!.EndsWith(".local",StringComparison.OrdinalIgnoreCase)||string.Equals(ownerEmail,residentEmail,StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException("Cloud demo accounts require distinct, non-local email addresses.");
-    using var scope=app.Services.CreateScope();
     await DevSeed.Seed(scope.ServiceProvider,ownerEmail!,ownerPassword!,residentEmail!,residentPassword!);
+    }
 }
 app.Run(); public partial class Program{}
 

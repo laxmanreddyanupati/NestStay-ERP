@@ -1,9 +1,21 @@
 using System.Text.Json; using Microsoft.AspNetCore.Authorization; using Microsoft.AspNetCore.Mvc; using Microsoft.EntityFrameworkCore; using NestStay.Domain; using NestStay.Infrastructure;
 namespace NestStay.Api;
-[ApiController,Route("api"),Authorize(Roles="Owner,Manager,SuperAdmin")]
+[ApiController,Route("api"),Authorize(Roles=StaffPermissions.ManagementRoles)]
 public sealed class OperationsController(NestStayDbContext db,Microsoft.AspNetCore.Identity.UserManager<AppUser> users):ControllerBase
 {
- [HttpGet("properties")] public async Task<IActionResult> Properties()=>Ok(await db.Properties.Include(x=>x.Rooms).OrderBy(x=>x.Name).ToListAsync());
+ [HttpGet("properties")]
+ public async Task<IActionResult> Properties()
+ {
+     var role=User.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value??User.FindFirst("role")?.Value??"";
+     var uid=int.TryParse(User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value,out var id)?id:0;
+     var tenantId=int.TryParse(User.FindFirst("tenant_id")?.Value,out var tenant)?tenant:0;
+     var query=db.Properties.IgnoreQueryFilters().Where(p=>p.TenantId==tenantId);
+     if(StaffPermissions.IsStaff(role))
+         query=query.Where(p=>db.PropertyMemberships.IgnoreQueryFilters().Any(m=>m.TenantId==tenantId&&m.UserId==uid&&m.PropertyId==p.Id));
+     var properties=await query.Where(p=>!p.IsArchived).Include(p=>p.Rooms.Where(r=>!r.IsArchived))
+         .OrderBy(p=>p.Name).ToListAsync();
+     return Ok(properties);
+ }
  [HttpPost("properties")] public async Task<IActionResult> AddProperty(PropertyRequest r){if(r.Gender is not ("Men" or "Women" or "Co-living")||r.Name.Length>120||r.Location.Length>300||string.IsNullOrWhiteSpace(r.Name)||string.IsNullOrWhiteSpace(r.Location))return BadRequest("Name and location are required");var p=new Property{Name=r.Name.Trim(),Location=r.Location.Trim(),Gender=r.Gender};db.Properties.Add(p);await db.SaveChangesAsync();return Created($"/api/properties/{p.Id}",p);}
  [HttpGet("rooms")] public async Task<IActionResult> Rooms()=>Ok(await db.Rooms.Include(x=>x.Property).Include(x=>x.Residents).OrderBy(x=>x.Property!.Name).ThenBy(x=>x.Number).Select(x=>new{ x.Id,x.IsArchived,x.PropertyId,property=x.Property!.Name,x.Number,x.Floor,x.Capacity,x.Rent,x.IsAc,occupied=x.Residents.Count(r=>r.Status=="Active"),available=x.Capacity-x.Residents.Count(r=>r.Status=="Active")-db.BedHolds.Count(h=>h.RoomId==x.Id)}).ToListAsync());
  [Authorize(Roles="Owner,SuperAdmin"), HttpPost("rooms")]
@@ -102,8 +114,8 @@ public sealed class OperationsController(NestStayDbContext db,Microsoft.AspNetCo
  [HttpPost("invoices/generate")] public async Task<IActionResult> Generate(InvoiceRequest r){if(!DateOnly.TryParseExact(r.Month+"-01","yyyy-MM-dd",out var month)||r.DueDate.ToString("yyyy-MM")!=r.Month||r.Month=="9999-12")return BadRequest("Month must be yyyy-MM");var residents=await db.Residents.Where(x=>x.Status=="Active"&&x.JoinedOn<=month.AddMonths(1).AddDays(-1)).ToListAsync();var existing=await db.Invoices.Where(x=>x.Month==r.Month).Select(x=>x.ResidentId).ToListAsync();var added=0;foreach(var res in residents.Where(x=>!existing.Contains(x.Id))){db.Invoices.Add(new Invoice{ResidentId=res.Id,Month=r.Month,DueDate=r.DueDate,Amount=res.Rent});added++;}await db.SaveChangesAsync();return Ok(new{added});}
  [HttpGet("invoices")] public async Task<IActionResult> Invoices()=>Ok(await db.Invoices.Include(x=>x.Resident).Include(x=>x.Payments).OrderByDescending(x=>x.Month).Select(x=>new{x.Id,x.ResidentId,x.Month,x.DueDate,x.Amount,resident=x.Resident!.Name,paid=x.Payments.Sum(p=>p.Amount),balance=x.Amount-x.Payments.Sum(p=>p.Amount)}).ToListAsync());
  [HttpPost("payments")] public async Task<IActionResult> Payment(PaymentRequest r){var invoice=await db.Invoices.Include(x=>x.Payments).SingleOrDefaultAsync(x=>x.Id==r.InvoiceId);if(invoice is null)return NotFound();var balance=invoice.Amount-invoice.Payments.Sum(x=>x.Amount);if(!Money(r.Amount)||r.Method is not ("UPI" or "Cash" or "Bank transfer" or "Card")||r.PaidOn==default||r.PaidOn>Today||r.Amount<=0||r.Amount>balance)return BadRequest("Payment exceeds outstanding balance");var p=new Payment{InvoiceId=r.InvoiceId,Amount=r.Amount,Method=r.Method,PaidOn=r.PaidOn,Reference=r.Reference??""};db.Payments.Add(p);await db.SaveChangesAsync();return Created($"/api/payments/{p.Id}",p);}
- [HttpGet("records/{module}")] public async Task<IActionResult> Records(string module)=>Ok(await db.Records.Where(x=>x.Module==module).OrderByDescending(x=>x.CreatedAt).ToListAsync());
-static readonly Dictionary<string,Spec> Specs=new(){
+ [HttpGet("records/{module}")] public async Task<IActionResult> Records(string module)=>Ok(await db.Records.Where(x=>x.Module==module&&(module!="notices"||x.Status=="Published"||User.IsInRole("Owner")||User.IsInRole("SuperAdmin")||User.IsInRole("Manager"))).OrderByDescending(x=>x.CreatedAt).ToListAsync());
+public static readonly Dictionary<string,Spec> Specs=new(){
 ["complaints"]=new("subject priority details".Split(' '),"Open|Assigned|In progress|Resolved".Split('|')),
 ["menu"]=new("day breakfast lunch dinner".Split(' '),"Draft|Published".Split('|')),
 ["electricity"]=new("room previous current rate date".Split(' '),"Recorded|Billed|Paid".Split('|')),
@@ -118,10 +130,18 @@ static readonly Dictionary<string,Spec> Specs=new(){
 ["transfers"]=new("roomId bed reason".Split(' '),"Requested|Approved|Rejected|Completed".Split('|')),
 ["notices"]=new("subject details".Split(' '),"Draft|Published".Split('|')),
 };
-[HttpGet("catalog")]public IActionResult Catalog()=>Ok(Specs);
+[HttpGet("catalog")]public IActionResult Catalog()=>Ok(Specs.Where(x=>StaffPermissions.CanReadModule(User.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value??"",x.Key)).ToDictionary(x=>x.Key,x=>x.Value));
 [HttpPost("records/{module}"),HttpPut("records/{module}/{id:int}")]
 public async Task<IActionResult> SaveRecord(string module,RecordRequest r,[FromRoute]int? id=null){
  var d=r.Data;
+ int? propertyId=r.PropertyId;
+ if(r.ResidentId.HasValue){
+   var linked=await db.Residents.Where(x=>x.Id==r.ResidentId&&x.Status=="Active").Select(x=>new{x.Room!.PropertyId}).SingleOrDefaultAsync();
+   if(linked==null||propertyId.HasValue&&propertyId!=linked.PropertyId)return BadRequest("Resident must belong to the selected property.");
+   propertyId=linked.PropertyId;
+ }
+ if(propertyId.HasValue&&!await db.Properties.AnyAsync(p=>p.Id==propertyId&&!p.IsArchived))return BadRequest("Choose an assigned active property.");
+ if(!propertyId.HasValue&&!User.IsInRole("Owner")&&!User.IsInRole("SuperAdmin"))return BadRequest("Choose a property.");
  if(!Specs.TryGetValue(module,out var spec)||spec.Fields.Any(k=>!d.ContainsKey(k))||d.Any(p=>string.IsNullOrWhiteSpace(p.Value)||p.Value.Length>500||(!spec.Fields.Contains(p.Key)&&!(module=="complaints"&&p.Key=="assignee"))))return BadRequest("Check required fields");
  if(r.ResidentId.HasValue&&!await db.Residents.AnyAsync(x=>x.Id==r.ResidentId&&x.Status=="Active")||module=="vacating"&&!r.ResidentId.HasValue)return BadRequest("Select active resident");
  var date=Today;
@@ -138,7 +158,7 @@ public async Task<IActionResult> SaveRecord(string module,RecordRequest r,[FromR
  if(module=="expenses"||old.Status!=spec.Statuses[0]&&!(module=="complaints"&&old.Status is "Assigned" or "In progress"))return Conflict("Historical record locked");
  x=old;
  }else{x=new(){Module=module,Status=module=="visitors"?"Checked in":spec.Statuses[0]};db.Records.Add(x);}
- x.ResidentId=r.ResidentId;x.RecordDate=date;x.DataJson=JsonSerializer.Serialize(d);await db.SaveChangesAsync();return id.HasValue?Ok(x):Created($"/api/records/{module}/{x.Id}",x);}
+ x.PropertyId=propertyId;x.ResidentId=r.ResidentId;x.RecordDate=date;x.DataJson=JsonSerializer.Serialize(d);await db.SaveChangesAsync();return id.HasValue?Ok(x):Created($"/api/records/{module}/{x.Id}",x);}
  [HttpPatch("records/{module}/{id:int}"),HttpPatch("admin/records/{module}/{id:int}")]
 public async Task<IActionResult> UpdateRecord(string module,int id,RecordUpdate r){
  var x=await db.Records.SingleOrDefaultAsync(a=>a.Module==module&&a.Id==id);if(x==null)return NotFound();
@@ -163,7 +183,7 @@ public async Task<IActionResult> UpdateRecord(string module,int id,RecordUpdate 
  }
  [HttpGet("reports/summary")] public async Task<IActionResult> Report(){var inv=await db.Invoices.Include(x=>x.Payments).ToListAsync();return Ok(new{income=inv.SelectMany(x=>x.Payments).Sum(x=>x.Amount),outstanding=inv.Sum(x=>x.Amount-x.Payments.Sum(p=>p.Amount)),invoices=inv.Count,activeResidents=await db.Residents.CountAsync(x=>x.Status=="Active"),properties=await db.Properties.CountAsync()});}
 }
-public sealed record PropertyRequest(string Name,string Location,string Gender="Co-living"); public sealed record AdmissionRequest(string Name,string Phone,string? Email,int RoomId,int Bed,DateOnly JoinedOn,decimal? Rent,decimal Deposit,string? Organization,string? EmergencyContact,bool PortalEnabled=false,string? TemporaryPassword=null,string? PhotoUrl=null,DateOnly? ExpectedVacating=null); public sealed record TransferRequest(int RoomId,int Bed,decimal Rent); public sealed record CheckoutRequest(DateOnly CheckoutDate,decimal Refund,decimal Damage=0,decimal ApplyRent=0); public sealed record InvoiceRequest(string Month,DateOnly DueDate); public sealed record PaymentRequest(int InvoiceId,decimal Amount,string Method,DateOnly PaidOn,string? Reference); public sealed record RecordRequest(Dictionary<string,string> Data,int? ResidentId,string? Status,DateOnly? RecordDate); public sealed record RecordUpdate(string Status);
+public sealed record PropertyRequest(string Name,string Location,string Gender="Co-living"); public sealed record AdmissionRequest(string Name,string Phone,string? Email,int RoomId,int Bed,DateOnly JoinedOn,decimal? Rent,decimal Deposit,string? Organization,string? EmergencyContact,bool PortalEnabled=false,string? TemporaryPassword=null,string? PhotoUrl=null,DateOnly? ExpectedVacating=null); public sealed record TransferRequest(int RoomId,int Bed,decimal Rent); public sealed record CheckoutRequest(DateOnly CheckoutDate,decimal Refund,decimal Damage=0,decimal ApplyRent=0); public sealed record InvoiceRequest(string Month,DateOnly DueDate); public sealed record PaymentRequest(int InvoiceId,decimal Amount,string Method,DateOnly PaidOn,string? Reference); public sealed record RecordRequest(Dictionary<string,string> Data,int? ResidentId,string? Status,DateOnly? RecordDate,int? PropertyId=null); public sealed record RecordUpdate(string Status);
 public record Collection(decimal Amount);
 public record PortalAccess(bool Enabled,string? TemporaryPassword);
 public record Spec(string[] Fields,string[] Statuses);
