@@ -17,6 +17,10 @@ services:
         sync: false
       - key: Cors__AllowedOrigin
         sync: false
+      - key: Mail__ApiKey
+        sync: false
+      - key: Mail__From
+        sync: false
       - key: DemoProvisioning__Enabled
         value: "false"
 

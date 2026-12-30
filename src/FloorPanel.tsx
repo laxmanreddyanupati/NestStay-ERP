@@ -91,7 +91,7 @@ function Form({ ui, label, save, children, destructive }: {
       event.preventDefault();
       const values: Record<string, string> = {};
       for (const [key, value] of new FormData(event.currentTarget)) {
-        values[key] = key === "temporaryPassword" ? String(value) : String(value).trim();
+        values[key] = String(value).trim();
       }
       ui.submit(() => save(values));
     }}>
@@ -232,7 +232,7 @@ function Admit({ ui, room, bed, owner }: { ui: Controls; room: PlanRoom; bed: Pl
       name: v.name, phone: v.phone, email: v.email || null, roomId: room.id, bed: bed.number,
       joinedOn: v.joinedOn, rent: Number(v.rent), deposit: Number(v.deposit),
       expectedVacating: v.expectedVacating || null, photoUrl: v.photoUrl || null,
-      portalEnabled: portal, temporaryPassword: v.temporaryPassword,
+      portalEnabled: portal,
     })}>
       <label>Full name<input name="name" autoComplete="off" required maxLength={150} /></label>
       <label>Mobile number<input name="phone" type="tel" required maxLength={30} /></label>
@@ -248,10 +248,7 @@ function Admit({ ui, room, bed, owner }: { ui: Controls; room: PlanRoom; bed: Pl
         <input type="checkbox" checked={portal} onChange={event => setPortal(event.target.checked)} />
         Enable resident login
       </label>}
-      {portal && <label>Temporary password
-        <input type="password" name="temporaryPassword" minLength={12} required autoComplete="new-password" />
-        <small>Use at least 12 characters with uppercase, lowercase, a number and a symbol.</small>
-      </label>}
+      {portal && <small>Login details and a one-time temporary password will be emailed to the resident.</small>}
     </Form>
   );
 }

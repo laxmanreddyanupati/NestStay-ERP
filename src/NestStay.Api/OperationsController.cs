@@ -1,7 +1,7 @@
-using System.Text.Json; using Microsoft.AspNetCore.Authorization; using Microsoft.AspNetCore.Mvc; using Microsoft.EntityFrameworkCore; using NestStay.Domain; using NestStay.Infrastructure;
+using System.Net.Http.Json; using System.Security.Cryptography; using System.Text.Json; using Microsoft.AspNetCore.Authorization; using Microsoft.AspNetCore.Mvc; using Microsoft.EntityFrameworkCore; using NestStay.Domain; using NestStay.Infrastructure;
 namespace NestStay.Api;
 [ApiController,Route("api"),Authorize(Roles=StaffPermissions.ManagementRoles)]
-public sealed class OperationsController(NestStayDbContext db,Microsoft.AspNetCore.Identity.UserManager<AppUser> users):ControllerBase
+public sealed class OperationsController(NestStayDbContext db,Microsoft.AspNetCore.Identity.UserManager<AppUser> users,IHttpClientFactory clients,IConfiguration config,ILogger<OperationsController> logger):ControllerBase
 {
  [HttpGet("properties")]
  public async Task<IActionResult> Properties()
@@ -32,10 +32,68 @@ public sealed class OperationsController(NestStayDbContext db,Microsoft.AspNetCo
      return Created($"/api/rooms/{room.Id}", room);
  }
  [HttpGet("residents")] public async Task<IActionResult> Residents()=>Ok(await db.Residents.Include(x=>x.Room).ThenInclude(x=>x!.Property).Include(x=>x.User).OrderBy(x=>x.Name).Select(x=>new{x.Id,x.Name,x.Phone,x.Email,x.Organization,x.EmergencyContact,x.ApplyRent,x.Damage,x.Refund,x.CheckoutDate,x.JoinedOn,x.Rent,x.Deposit,x.Status,x.RoomId,x.Bed,room=x.Room!.Number,property=x.Room.Property!.Name,portalEnabled=x.User!=null&&(x.User.LockoutEnd==null||x.User.LockoutEnd<DateTimeOffset.UtcNow)}).ToListAsync());
- [Authorize(Roles="Owner,SuperAdmin"),HttpPost("residents/{id:int}/portal")] public async Task<IActionResult> SetPortal(int id,PortalAccess r){var x=await db.Residents.Include(x=>x.User).SingleOrDefaultAsync(x=>x.Id==id);if(x is null||x.Status!="Active")return NotFound();if(x.User!=null){await users.SetAuthenticationTokenAsync(x.User,"NestStay","SessionVersion",Guid.NewGuid().ToString("N"));}if(x.User is not null&&!r.Enabled){x.User.LockoutEnabled=true;x.User.LockoutEnd=DateTimeOffset.MaxValue;var tokens=await db.RefreshTokens.Where(t=>t.UserId==x.User.Id&&t.RevokedAt==null).ToListAsync();foreach(var t in tokens)t.RevokedAt=DateTimeOffset.UtcNow;await db.SaveChangesAsync();return NoContent();}if(string.IsNullOrWhiteSpace(x.Email)||string.IsNullOrWhiteSpace(r.TemporaryPassword)||r.TemporaryPassword.Length<12)return BadRequest("Resident email and a password with at least 12 characters are required.");if(x.User is not null){var token=await users.GeneratePasswordResetTokenAsync(x.User);var reset=await users.ResetPasswordAsync(x.User,token,r.TemporaryPassword);if(!reset.Succeeded)return BadRequest(string.Join("; ",reset.Errors.Select(e=>e.Description)));x.User.LockoutEnd=null;x.User.LockoutEnabled=false;x.User.MustChangePassword=true;await db.RefreshTokens.Where(t=>t.UserId==x.User.Id&&t.RevokedAt==null).ExecuteUpdateAsync(set=>set.SetProperty(t=>t.RevokedAt,DateTimeOffset.UtcNow));await users.UpdateAsync(x.User);return Ok(new{enabled=true,reset=true});}var u=new AppUser{UserName=x.Email,Email=x.Email,Name=x.Name,PhoneNumber=x.Phone,Role="Resident",TenantId=x.TenantId,ResidentId=x.Id,EmailConfirmed=true,MustChangePassword=true};var result=await users.CreateAsync(u,r.TemporaryPassword);return result.Succeeded?Ok(new{enabled=true}):BadRequest(string.Join("; ",result.Errors.Select(e=>e.Description)));}
- [HttpPost("residents")]
- public async Task<IActionResult> Admit(AdmissionRequest r)
+ [Authorize(Roles="Owner,SuperAdmin"),HttpPost("residents/{id:int}/portal")]
+ public async Task<IActionResult> SetPortal(int id,PortalAccess r,CancellationToken cancellationToken)
  {
+     var resident=await db.Residents.Include(x=>x.User).SingleOrDefaultAsync(x=>x.Id==id,cancellationToken);
+     if(resident is null||resident.Status!="Active")return NotFound();
+     if(resident.User is not null&&!r.Enabled)
+     {
+         var session=await users.SetAuthenticationTokenAsync(resident.User,"NestStay","SessionVersion",Guid.NewGuid().ToString("N"));
+         if(!session.Succeeded)return Conflict("Could not revoke resident access.");
+         resident.User.LockoutEnabled=true;
+         resident.User.LockoutEnd=DateTimeOffset.MaxValue;
+         await db.RefreshTokens.Where(t=>t.UserId==resident.User.Id&&t.RevokedAt==null)
+             .ExecuteUpdateAsync(set=>set.SetProperty(t=>t.RevokedAt,DateTimeOffset.UtcNow),cancellationToken);
+         await db.SaveChangesAsync(cancellationToken);
+         return NoContent();
+     }
+     if(!r.Enabled)return NoContent();
+     if(string.IsNullOrWhiteSpace(resident.Email))return BadRequest("Add an email address to the resident before sending login details.");
+     if(!MailIsConfigured())return StatusCode(503,"Resident login email is not configured. Contact your NestStay administrator.");
+
+     var temporaryPassword=GenerateTemporaryPassword();
+     if(resident.User is not null)
+     {
+         var session=await users.SetAuthenticationTokenAsync(resident.User,"NestStay","SessionVersion",Guid.NewGuid().ToString("N"));
+         if(!session.Succeeded)return Conflict("Could not refresh resident access.");
+         var token=await users.GeneratePasswordResetTokenAsync(resident.User);
+         var reset=await users.ResetPasswordAsync(resident.User,token,temporaryPassword);
+         if(!reset.Succeeded)return BadRequest(string.Join("; ",reset.Errors.Select(e=>e.Description)));
+         resident.User.Email=resident.Email;
+         resident.User.UserName=resident.Email;
+         resident.User.LockoutEnd=null;
+         resident.User.LockoutEnabled=false;
+         resident.User.MustChangePassword=true;
+         var updated=await users.UpdateAsync(resident.User);
+         if(!updated.Succeeded)return Conflict("Could not update resident access.");
+         await db.RefreshTokens.Where(t=>t.UserId==resident.User.Id&&t.RevokedAt==null)
+             .ExecuteUpdateAsync(set=>set.SetProperty(t=>t.RevokedAt,DateTimeOffset.UtcNow),cancellationToken);
+     }
+     else
+     {
+         var account=new AppUser
+         {
+             UserName=resident.Email,Email=resident.Email,Name=resident.Name,PhoneNumber=resident.Phone,
+             Role="Resident",TenantId=resident.TenantId,ResidentId=resident.Id,
+             EmailConfirmed=true,MustChangePassword=true
+         };
+         var created=await users.CreateAsync(account,temporaryPassword);
+         if(!created.Succeeded)return Conflict(string.Join("; ",created.Errors.Select(e=>e.Description)));
+     }
+
+     if(!await SendResidentLoginEmail(resident,temporaryPassword,cancellationToken))
+         return StatusCode(503,"Could not deliver resident login email. No login changes were saved; retry after checking mail settings.");
+     return Ok(new{enabled=true,emailSent=true});
+ }
+ [HttpPost("residents")]
+ public async Task<IActionResult> Admit(AdmissionRequest r,CancellationToken cancellationToken)
+ {
+     if(r.PortalEnabled&&!User.IsInRole("Owner")&&!User.IsInRole("SuperAdmin"))return Forbid();
+     if(r.PortalEnabled&&string.IsNullOrWhiteSpace(r.Email))
+         return BadRequest("Add a resident email address before enabling login.");
+     if(r.PortalEnabled&&!MailIsConfigured())
+         return StatusCode(503,"Resident login email is not configured. Contact your NestStay administrator.");
      var room = await db.Rooms.SingleOrDefaultAsync(x => !x.IsArchived && x.Id == r.RoomId);
      if (room == null || r.Bed < 1 || r.Bed > room.Capacity) return BadRequest("Invalid room or bed");
      if (await db.Unavailable(r.RoomId, r.Bed)) return Conflict("Bed is occupied or unavailable.");
@@ -44,9 +102,7 @@ public sealed class OperationsController(NestStayDbContext db,Microsoft.AspNetCo
      if (!Money(r.Deposit) || !Money(r.Rent ?? 0) || string.IsNullOrWhiteSpace(r.Name) ||
          string.IsNullOrWhiteSpace(r.Phone) || r.PhotoUrl != null && !BedInventory.ValidPhoto(r.PhotoUrl))
          return BadRequest("Check resident details, photo URL and amounts.");
-     if (r.PortalEnabled && !User.IsInRole("Owner") && !User.IsInRole("SuperAdmin")) return Forbid();
-     if (r.PortalEnabled && (string.IsNullOrWhiteSpace(r.Email) || string.IsNullOrWhiteSpace(r.TemporaryPassword)
-         || r.TemporaryPassword.Length < 12)) return BadRequest("Portal access requires an email and a password of at least 12 characters.");
+     var temporaryPassword=r.PortalEnabled?GenerateTemporaryPassword():null;
      var resident = new Resident
      {
          Name = r.Name.Trim(), Phone = r.Phone.Trim(), Email = r.Email, RoomId = r.RoomId, Bed = r.Bed,
@@ -55,7 +111,7 @@ public sealed class OperationsController(NestStayDbContext db,Microsoft.AspNetCo
          PhotoUrl = r.PhotoUrl, ExpectedVacating = r.ExpectedVacating
      };
      db.Residents.Add(resident);
-     await db.SaveChangesAsync();
+     await db.SaveChangesAsync(cancellationToken);
      if (r.PortalEnabled)
      {
          var account = new AppUser
@@ -64,7 +120,7 @@ public sealed class OperationsController(NestStayDbContext db,Microsoft.AspNetCo
              Role = "Resident", TenantId = resident.TenantId, ResidentId = resident.Id,
              EmailConfirmed = true, MustChangePassword = true
          };
-         var created = await users.CreateAsync(account, r.TemporaryPassword!);
+         var created = await users.CreateAsync(account, temporaryPassword!);
          if (!created.Succeeded) return Conflict(string.Join("; ", created.Errors.Select(x => x.Description)));
      }
      db.RecordBed(resident, "Admitted");
@@ -73,8 +129,67 @@ public sealed class OperationsController(NestStayDbContext db,Microsoft.AspNetCo
          ResidentId = resident.Id, Month = r.JoinedOn.ToString("yyyy-MM"), DueDate = r.JoinedOn, Amount = resident.Rent
      });
      Entry(resident.Id, "Collection", resident.Deposit);
-     await db.SaveChangesAsync();
-     return Created($"/api/residents/{resident.Id}", new { id = resident.Id, portalEnabled = r.PortalEnabled });
+     await db.SaveChangesAsync(cancellationToken);
+     if(r.PortalEnabled&&!await SendResidentLoginEmail(resident,temporaryPassword!,cancellationToken))
+         return StatusCode(503,"Could not deliver resident login email. The admission was not saved; retry after checking mail settings.");
+     return Created($"/api/residents/{resident.Id}", new { id = resident.Id, portalEnabled = r.PortalEnabled, emailSent = r.PortalEnabled });
+ }
+
+ private bool MailIsConfigured() =>
+     !string.IsNullOrWhiteSpace(config["Mail:ApiKey"]) &&
+     !string.IsNullOrWhiteSpace(config["Mail:From"]) &&
+     !string.IsNullOrWhiteSpace(config["Cors:AllowedOrigin"]);
+
+ private async Task<bool> SendResidentLoginEmail(Resident resident,string temporaryPassword,CancellationToken cancellationToken)
+ {
+     var origin=config["Cors:AllowedOrigin"]!.Split(';',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries)[0].TrimEnd('/');
+     using var message=new HttpRequestMessage(HttpMethod.Post,"https://api.resend.com/emails");
+     message.Headers.Authorization=new("Bearer",config["Mail:ApiKey"]);
+     message.Content=JsonContent.Create(new
+     {
+         from=config["Mail:From"],
+         to=new[]{resident.Email},
+         subject="Your NestStay resident login",
+         text=$"Hello {resident.Name},\n\nYour resident portal login is ready.\n\nSign in: {origin}\nEmail: {resident.Email}\nTemporary password: {temporaryPassword}\n\nYou will be asked to choose a new password after your first sign-in. Do not share this email."
+     });
+     try
+     {
+         using var response=await clients.CreateClient("mail").SendAsync(message,cancellationToken);
+         if(response.IsSuccessStatusCode)return true;
+         logger.LogError("Resident login email delivery failed with status {Status}",response.StatusCode);
+         return false;
+     }
+     catch(HttpRequestException ex)
+     {
+         logger.LogError(ex,"Resident login email service unavailable");
+         return false;
+     }
+     catch(TaskCanceledException ex) when(!cancellationToken.IsCancellationRequested)
+     {
+         logger.LogError(ex,"Resident login email service timed out");
+         return false;
+     }
+ }
+
+ private static string GenerateTemporaryPassword()
+ {
+     const string upper="ABCDEFGHJKLMNPQRSTUVWXYZ";
+     const string lower="abcdefghijkmnopqrstuvwxyz";
+     const string digits="23456789";
+     const string symbols="!@#$%*-_+";
+     const string all=upper+lower+digits+symbols;
+     var password=new char[20];
+     password[0]=upper[RandomNumberGenerator.GetInt32(upper.Length)];
+     password[1]=lower[RandomNumberGenerator.GetInt32(lower.Length)];
+     password[2]=digits[RandomNumberGenerator.GetInt32(digits.Length)];
+     password[3]=symbols[RandomNumberGenerator.GetInt32(symbols.Length)];
+     for(var i=4;i<password.Length;i++)password[i]=all[RandomNumberGenerator.GetInt32(all.Length)];
+     for(var i=password.Length-1;i>0;i--)
+     {
+         var j=RandomNumberGenerator.GetInt32(i+1);
+         (password[i],password[j])=(password[j],password[i]);
+     }
+     return new string(password);
  }
 
  [HttpPost("residents/{id:int}/transfer")]
@@ -183,7 +298,7 @@ public async Task<IActionResult> UpdateRecord(string module,int id,RecordUpdate 
  }
  [HttpGet("reports/summary")] public async Task<IActionResult> Report(){var inv=await db.Invoices.Include(x=>x.Payments).ToListAsync();return Ok(new{income=inv.SelectMany(x=>x.Payments).Sum(x=>x.Amount),outstanding=inv.Sum(x=>x.Amount-x.Payments.Sum(p=>p.Amount)),invoices=inv.Count,activeResidents=await db.Residents.CountAsync(x=>x.Status=="Active"),properties=await db.Properties.CountAsync()});}
 }
-public sealed record PropertyRequest(string Name,string Location,string Gender="Co-living"); public sealed record AdmissionRequest(string Name,string Phone,string? Email,int RoomId,int Bed,DateOnly JoinedOn,decimal? Rent,decimal Deposit,string? Organization,string? EmergencyContact,bool PortalEnabled=false,string? TemporaryPassword=null,string? PhotoUrl=null,DateOnly? ExpectedVacating=null); public sealed record TransferRequest(int RoomId,int Bed,decimal Rent); public sealed record CheckoutRequest(DateOnly CheckoutDate,decimal Refund,decimal Damage=0,decimal ApplyRent=0); public sealed record InvoiceRequest(string Month,DateOnly DueDate); public sealed record PaymentRequest(int InvoiceId,decimal Amount,string Method,DateOnly PaidOn,string? Reference); public sealed record RecordRequest(Dictionary<string,string> Data,int? ResidentId,string? Status,DateOnly? RecordDate,int? PropertyId=null); public sealed record RecordUpdate(string Status);
+public sealed record PropertyRequest(string Name,string Location,string Gender="Co-living"); public sealed record AdmissionRequest(string Name,string Phone,string? Email,int RoomId,int Bed,DateOnly JoinedOn,decimal? Rent,decimal Deposit,string? Organization,string? EmergencyContact,bool PortalEnabled=false,string? PhotoUrl=null,DateOnly? ExpectedVacating=null); public sealed record TransferRequest(int RoomId,int Bed,decimal Rent); public sealed record CheckoutRequest(DateOnly CheckoutDate,decimal Refund,decimal Damage=0,decimal ApplyRent=0); public sealed record InvoiceRequest(string Month,DateOnly DueDate); public sealed record PaymentRequest(int InvoiceId,decimal Amount,string Method,DateOnly PaidOn,string? Reference); public sealed record RecordRequest(Dictionary<string,string> Data,int? ResidentId,string? Status,DateOnly? RecordDate,int? PropertyId=null); public sealed record RecordUpdate(string Status);
 public record Collection(decimal Amount);
-public record PortalAccess(bool Enabled,string? TemporaryPassword);
+public record PortalAccess(bool Enabled);
 public record Spec(string[] Fields,string[] Statuses);

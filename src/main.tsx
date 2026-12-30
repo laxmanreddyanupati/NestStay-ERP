@@ -84,18 +84,18 @@ if (resetParams.has("reset")) {
   clearSession();
   history.replaceState(null, "", location.pathname + location.search);
 }
-type LoginMode = "login" | "signup" | "forgot" | "reset" | "activate";
+type LoginMode = "login" | "signup" | "forgot" | "reset";
 function Login({ onSuccess }: { onSuccess: (role: string) => void }) {
   const [mode, setMode] = useState<LoginMode>(resetParams.has("reset") ? "reset" : "login");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const titles = {
     login: "Welcome to NestStay", signup: "Create your workspace",
-    forgot: "Forgot password?", reset: "Choose a new password", activate: "Activate resident access",
+    forgot: "Forgot password?", reset: "Choose a new password",
   };
   const actions = {
     login: "Sign in", signup: "Sign up", forgot: "Send reset link",
-    reset: "Reset password", activate: "Continue",
+    reset: "Reset password",
   };
   const [kind, setKind] = useState<"Owner" | "Resident">("Owner");
   const [email, setEmail] = useState(
@@ -125,7 +125,7 @@ function Login({ onSuccess }: { onSuccess: (role: string) => void }) {
         <span className="brand-mark">N</span>
         <h1>{titles[mode]}</h1>
         {mode === "forgot" && <p>Enter your account email to request a password reset link.</p>}
-        {mode === "activate" && <p>Use the email and temporary password from your PG owner. You’ll choose your own password next.</p>}
+        {mode === "login" && kind === "Resident" && <p>Your PG owner will email your login details. You can sign in here and choose a new password on your first visit.</p>}
         {mode === "login" && <><p>
           {kind === "Resident"
             ? "Sign in to your personal resident portal."
@@ -207,7 +207,7 @@ function Login({ onSuccess }: { onSuccess: (role: string) => void }) {
             />
           </label>}
           {mode !== "forgot" && <label>
-            {mode === "activate" ? "Temporary password" : mode === "reset" ? "New password" : "Password"}
+            {mode === "reset" ? "New password" : "Password"}
             <input
               type="password"
               autoComplete={mode === "signup" || mode === "reset" ? "new-password" : "current-password"}
@@ -227,9 +227,7 @@ function Login({ onSuccess }: { onSuccess: (role: string) => void }) {
         </form>
         <div className="account-links">
           {mode === "login" ? <>
-            <button disabled={busy} onClick={() => switchMode(kind === "Owner" ? "signup" : "activate")}>
-              {kind === "Owner" ? "Sign up as PG owner" : "Resident sign up"}
-            </button>
+            {kind === "Owner" && <button disabled={busy} onClick={() => switchMode("signup")}>Sign up as PG owner</button>}
             <button disabled={busy} onClick={() => switchMode("forgot")}>Forgot password?</button>
           </> : <button disabled={busy} onClick={() => switchMode("login")}>Back to sign in</button>}
         </div>
@@ -1635,9 +1633,6 @@ function Editor({
       ...(data.canAudit
         ? [field("portalEnabled", "Enable resident login", "checkbox")]
         : []),
-      ...(values.portalEnabled === "true"
-        ? [field("temporaryPassword", "Temporary password", "password")]
-        : []),
     ];
   if (action === "Manage login")
     fields = [
@@ -1645,9 +1640,6 @@ function Editor({
         "Activate or reset",
         "Deactivate",
       ]),
-      ...(values.loginAction === "Activate or reset"
-        ? [field("temporaryPassword", "Temporary password", "password")]
-        : []),
     ];
   if (action === "Transfer") fields = assignment;
   if (action === "Deposit") fields = [amount];
@@ -1844,7 +1836,6 @@ function Editor({
         url = path + "/" + row?.id + "/portal";
         body = {
           enabled: values.loginAction === "Activate or reset",
-          temporaryPassword: values.temporaryPassword,
         };
       }
       if (action === "Archive") {
@@ -1856,12 +1847,6 @@ function Editor({
         url = (isRecord ? "" : "admin/") + path + "/" + row?.id;
         method = isRecord ? "PUT" : "PATCH";
       }
-      if (
-        page === "Residents" &&
-        action === "Add" &&
-        body?.portalEnabled === false
-      )
-        delete body.temporaryPassword;
       if (action === "Status") {
         if (values.status === "Assigned" && !row?.assignee)
           throw Error("Edit the complaint and add an assignee first.");
@@ -1883,10 +1868,12 @@ function Editor({
         throw Error(
           "Rent, damage and refund must equal the deposit. Pay excess dues first.",
         );
-      const result = await request<{ added?: number }>(url, method, body);
+      const result = await request<{ added?: number; emailSent?: boolean }>(url, method, body);
       done(
         result?.added != null
           ? result.added + " invoices generated"
+          : result?.emailSent
+            ? "Resident login details emailed successfully"
           : action === "Archive"
             ? "Archived successfully"
             : "Saved successfully",

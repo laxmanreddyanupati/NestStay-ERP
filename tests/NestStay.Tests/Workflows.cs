@@ -29,10 +29,14 @@ public class Workflows(SqlFixture api):IClassFixture<SqlFixture>{
  sealed class TestMailbox : HttpMessageHandler
  {
      public string Text { get; private set; } = "";
+     public List<string> Texts { get; } = new();
+     public string Recipient { get; private set; } = "";
      protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
      {
          var payload = await request.Content!.ReadFromJsonAsync<JsonObject>(ct);
          Text = payload!["text"]!.ToString();
+         Texts.Add(Text);
+         Recipient = payload["to"]!.AsArray()[0]!.ToString();
          return new HttpResponseMessage(System.Net.HttpStatusCode.OK);
      }
  }
@@ -66,6 +70,93 @@ public class Workflows(SqlFixture api):IClassFixture<SqlFixture>{
      Assert.Equal(401, (int)(await http.PostAsJsonAsync("/api/auth/login", new { email, password })).StatusCode);
      (await http.PostAsJsonAsync("/api/auth/login", new { email, reset.password })).EnsureSuccessStatusCode();
  }
+
+ [Fact]
+ public async Task OwnerEmailsTemporaryResidentCredentialsForAdmissionAndReset()
+ {
+     var mailbox = new TestMailbox();
+     using var server = api.WithWebHostBuilder(builder => builder
+         .UseSetting("Mail:ApiKey", "fake")
+         .UseSetting("Mail:From", "test@example.com")
+         .UseSetting("Cors:AllowedOrigin", "https://portal.example.com")
+         .ConfigureServices(services => services.AddHttpClient("mail").ConfigurePrimaryHttpMessageHandler(() => mailbox)));
+     using var owner = server.CreateClient();
+     var ownerLogin = await owner.PostAsJsonAsync("/api/auth/login", new
+     {
+         email = "owner@neststay.local",
+         password = "NestStay@123"
+     });
+     ownerLogin.EnsureSuccessStatusCode();
+     var ownerSession = await ownerLogin.Content.ReadFromJsonAsync<JsonObject>();
+     owner.DefaultRequestHeaders.Authorization = new("Bearer", ownerSession!["accessToken"]!.ToString());
+
+     var propertyResponse = await owner.PostAsJsonAsync("/api/properties", new
+     {
+         name = "Portal test " + Guid.NewGuid().ToString("N"),
+         location = "Hyderabad"
+     });
+     propertyResponse.EnsureSuccessStatusCode();
+     var property = await propertyResponse.Content.ReadFromJsonAsync<JsonObject>();
+     var roomResponse = await owner.PostAsJsonAsync("/api/rooms", new
+     {
+         propertyId = property!["id"]!.GetValue<int>(),
+         number = "T-" + Guid.NewGuid().ToString("N")[..8],
+         floor = 1,
+         capacity = 2,
+         rent = 1000,
+         isAc = false
+     });
+     roomResponse.EnsureSuccessStatusCode();
+     var room = await roomResponse.Content.ReadFromJsonAsync<JsonObject>();
+     var email = $"resident-{Guid.NewGuid():N}@example.test";
+     var admissionResponse = await owner.PostAsJsonAsync("/api/residents", new
+     {
+         name = "Portal Test Resident",
+         phone = "9876543210",
+         email,
+         roomId = room!["id"]!.GetValue<int>(),
+         bed = 1,
+         joinedOn = DateTime.UtcNow.AddMinutes(330).ToString("yyyy-MM-dd"),
+         rent = 1000,
+         deposit = 1500,
+         portalEnabled = true
+     });
+     Assert.Equal(System.Net.HttpStatusCode.Created, admissionResponse.StatusCode);
+     var admission = await admissionResponse.Content.ReadFromJsonAsync<JsonObject>();
+     Assert.True(admission!["emailSent"]!.GetValue<bool>());
+     Assert.False(admission.ContainsKey("temporaryPassword"));
+     Assert.Equal(email, mailbox.Recipient);
+     var initialPassword = MailPassword(mailbox.Text);
+
+     using var resident = server.CreateClient();
+     var initialLogin = await resident.PostAsJsonAsync("/api/auth/login", new { email, password = initialPassword });
+     initialLogin.EnsureSuccessStatusCode();
+     var initialSession = await initialLogin.Content.ReadFromJsonAsync<JsonObject>();
+     resident.DefaultRequestHeaders.Authorization = new("Bearer", initialSession!["accessToken"]!.ToString());
+     Assert.True((await resident.GetFromJsonAsync<JsonObject>("/api/auth/me"))!["mustChangePassword"]!.GetValue<bool>());
+
+     var residentId = admission["id"]!.GetValue<int>();
+     var resetResponse = await owner.PostAsJsonAsync($"/api/residents/{residentId}/portal", new { enabled = true });
+     resetResponse.EnsureSuccessStatusCode();
+     var reset = await resetResponse.Content.ReadFromJsonAsync<JsonObject>();
+     Assert.True(reset!["emailSent"]!.GetValue<bool>());
+     Assert.Equal(2, mailbox.Texts.Count);
+     var resetPassword = MailPassword(mailbox.Texts[1]);
+     Assert.NotEqual(initialPassword, resetPassword);
+     Assert.Equal(System.Net.HttpStatusCode.Unauthorized,
+         (await resident.PostAsJsonAsync("/api/auth/login", new { email, password = initialPassword })).StatusCode);
+     resident.DefaultRequestHeaders.Authorization = null;
+     var resetLogin = await resident.PostAsJsonAsync("/api/auth/login", new { email, password = resetPassword });
+     resetLogin.EnsureSuccessStatusCode();
+     var resetSession = await resetLogin.Content.ReadFromJsonAsync<JsonObject>();
+     resident.DefaultRequestHeaders.Authorization = new("Bearer", resetSession!["accessToken"]!.ToString());
+     Assert.True((await resident.GetFromJsonAsync<JsonObject>("/api/auth/me"))!["mustChangePassword"]!.GetValue<bool>());
+ }
+
+ static string MailPassword(string text) =>
+     text.Split('\n').Single(line => line.StartsWith("Temporary password: ", StringComparison.Ordinal))
+         ["Temporary password: ".Length..].Trim();
+
  HttpClient client=api.CreateClient();
  static string today=>DateTime.UtcNow.AddMinutes(330).ToString("yyyy-MM-dd");
  async Task<JsonNode> Call(string path,object? body=null,int code=200,string? method=null){
