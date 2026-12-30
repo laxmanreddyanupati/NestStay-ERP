@@ -9,6 +9,8 @@
   activeResidents: number;
   monthlyCollections: number;
   pendingDues: number;
+  todaysAdmissions: number;
+  upcomingCheckouts: number;
   propertiesList: Array<{
     id: number;
     name: string;
@@ -95,11 +97,12 @@ export async function request<T = unknown>(
   }
   if (!r.ok)
     throw new Error(
-      value?.errors
+      `${path} (HTTP ${r.status}): ` +
+      (value?.errors
         ? Object.values(value.errors).flat().join(" ")
         : value?.message ||
             value?.title ||
-            String(value || "Request failed " + r.status).slice(0, 250),
+            String(value || "Request failed " + r.status).slice(0, 250)),
     );
   return value;
 }

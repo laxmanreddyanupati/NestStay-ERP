@@ -63,7 +63,15 @@ if (builder.Environment.IsDevelopment())
         && d.ImplementationType?.FullName == "Microsoft.AspNetCore.DataProtection.Internal.DataProtectionHostedService");
     if (warmup != null) builder.Services.Remove(warmup);
 }
-var app=builder.Build();app.UseExceptionHandler(handler=>handler.Run(async ctx=>{ctx.Response.StatusCode=500;await ctx.Response.WriteAsync("Unable to process request");})); app.UseSwagger(); app.UseSwaggerUI(); app.UseCors(); app.UseAuthentication(); app.UseAuthorization(); app.MapControllers(); app.MapGet("/health",()=>Results.Ok(new{status="ok",service="NestStay.Api"}));
+var app=builder.Build();
+app.UseExceptionHandler(handler=>handler.Run(async ctx=>{
+    var exception=ctx.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>()?.Error;
+    var logger=ctx.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("NestStay.Api.Request");
+    logger.LogError(exception,"Unhandled request failure: {Method} {Path}",ctx.Request.Method,ctx.Request.Path);
+    ctx.Response.StatusCode=500;
+    await ctx.Response.WriteAsync("Unable to process request");
+}));
+app.UseSwagger(); app.UseSwaggerUI(); app.UseCors(); app.UseAuthentication(); app.UseAuthorization(); app.MapControllers(); app.MapGet("/health",()=>Results.Ok(new{status="ok",service="NestStay.Api"}));
 app.UseRateLimiter();
 app.MapGet("/ready", async (NestStayDbContext db, CancellationToken cancellationToken) =>
     await db.Database.CanConnectAsync(cancellationToken)

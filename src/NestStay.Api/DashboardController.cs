@@ -26,7 +26,7 @@ public sealed class DashboardController(NestStayDbContext db) : ControllerBase
         var planRooms = rooms.Select(r => new
         {
             r.Id, r.PropertyId, r.property, r.Number, r.Floor, r.Capacity, r.Rent, r.IsAc,
-            r.Side, r.Position, r.Layout, r.Amenities, photos = JsonSerializer.Deserialize<string[]>(r.PhotosJson),
+            r.Side, r.Position, r.Layout, r.Amenities, photos = DeserializePhotos(r.PhotosJson),
             beds = Enumerable.Range(1, r.Capacity).Select(number =>
             {
                 var person = r.people.FirstOrDefault(x => x.Bed == number);
@@ -41,7 +41,12 @@ public sealed class DashboardController(NestStayDbContext db) : ControllerBase
         var beds = planRooms.SelectMany(r => r.beds).ToArray();
         var occupied = beds.Count(b => b.status == "Occupied");
         var rents = await db.Residents.Where(x => x.Status == "Active").Select(x => x.Rent).ToListAsync();
-        var month = DateTime.UtcNow.AddMinutes(330).ToString("yyyy-MM");
+        var today = DateOnly.FromDateTime(DateTime.UtcNow.AddMinutes(330));
+        var month = today.ToString("yyyy-MM");
+        var checkoutLimit = today.AddDays(7);
+        var todaysAdmissions = await db.Residents.CountAsync(r => r.JoinedOn == today);
+        var upcomingCheckouts = await db.Residents.CountAsync(r => r.Status == "Active"
+            && r.ExpectedVacating >= today && r.ExpectedVacating <= checkoutLimit);
         var invoices = await db.Invoices.Select(i => new
         {
             balance = i.Amount - i.Payments.Sum(p => p.Amount)
@@ -57,6 +62,7 @@ public sealed class DashboardController(NestStayDbContext db) : ControllerBase
             available = beds.Count(b => b.status == "Available"),
             occupancy = beds.Length == 0 ? 0 : Math.Round(occupied * 100m / beds.Length, 1),
             activeResidents = rents.Count, monthlyCollections, pendingDues,
+            todaysAdmissions, upcomingCheckouts,
             propertiesList = properties.Select(p =>
             {
                 var list = rooms.Where(r => r.PropertyId == p.Id).ToList();
@@ -66,5 +72,19 @@ public sealed class DashboardController(NestStayDbContext db) : ControllerBase
             floorPlan = new { properties, rooms = planRooms, activeResidents = rents.Count,
                 expectedRent = rents.Sum(), outstanding = pendingDues }
         });
+    }
+
+    private static string[] DeserializePhotos(string? photosJson)
+    {
+        if (string.IsNullOrWhiteSpace(photosJson))
+            return [];
+        try
+        {
+            return JsonSerializer.Deserialize<string[]>(photosJson) ?? [];
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
     }
 }
