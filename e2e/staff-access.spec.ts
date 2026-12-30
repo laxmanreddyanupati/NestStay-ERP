@@ -1,0 +1,36 @@
+import { test, expect } from "@playwright/test";
+
+test("Owner provisions a manager with property access", async ({ page, request }) => {
+  const api = "http://localhost:5050/api/";
+  const suffix = Date.now();
+  const email = `owner-${suffix}@example.test`;
+  const manager = `manager-${suffix}@example.test`;
+  const password = "WorkspaceTest@123";
+  expect((await request.post(api + "auth/signup", { data: { name: "Test Owner", workspace: "Access Test", email, password } })).status()).toBe(204);
+  const session = await (await request.post(api + "auth/login", { data: { email, password } })).json();
+  const headers = { Authorization: `Bearer ${session.accessToken}` };
+  expect((await request.post(api + "properties", { headers, data: { name: "Assigned House", location: "Hyderabad", gender: "Co-living" } })).status()).toBe(201);
+  await page.goto("/");
+  await page.getByLabel("Email", { exact: true }).fill(email);
+  await page.getByLabel("Password", { exact: true }).fill(password);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await page.getByRole("button", { name: /Staff access/ }).click();
+  await page.getByLabel("Name", { exact: true }).fill("Test Manager");
+  await page.getByLabel("Email", { exact: true }).fill(manager);
+  await page.getByLabel("Temporary password", { exact: true }).fill(password);
+  await page.getByRole("button", { name: "Create staff account", exact: true }).click();
+  await page.getByLabel("Assigned House", { exact: true }).check();
+  await page.getByRole("button", { name: "Save property access" }).click();
+  await expect(page.getByRole("status")).toContainText("Property access updated");
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Welcome to NestStay" })).toBeVisible();
+  await page.getByLabel("Email", { exact: true }).fill(manager);
+  await page.getByLabel("Password", { exact: true }).fill(password);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await page.getByLabel("Temporary password", { exact: true }).fill(password);
+  await page.getByLabel("New password", { exact: true }).fill("ManagerNew@123");
+  await page.getByLabel("Confirm password", { exact: true }).fill("ManagerNew@123");
+  await page.getByRole("button", { name: "Save password", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Floor plan", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Staff access/ })).toHaveCount(0);
+});

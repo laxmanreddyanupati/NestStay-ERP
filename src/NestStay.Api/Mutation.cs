@@ -18,6 +18,33 @@ public class Mutation(NestStayDbContext db, ITenantContext tenant) : IAsyncActio
     {
         var route = c.RouteData.Values;
         var method = c.HttpContext.Request.Method;
+        if (StaffPermissions.IsStaff(tenant.Role) && await db.Users.AnyAsync(u => u.Id == tenant.UserId && u.MustChangePassword)
+            && !(route["controller"]?.ToString() == "Auth" && route["action"]?.ToString() is "Me" or "ChangePassword" or "Logout"))
+        {
+            c.Result = new ObjectResult("Change your temporary password before accessing the workspace.") { StatusCode = 403 };
+            return;
+        }
+        var controller = route["controller"]?.ToString();
+        var actionName = route["action"]?.ToString() ?? "";
+        if (controller is "Operations" or "Crud" && route["module"]?.ToString() is string requestedModule)
+        {
+            if (!(method == "GET" ? StaffPermissions.CanReadModule(tenant.Role, requestedModule) : StaffPermissions.CanManageModule(tenant.Role, requestedModule)))
+            { c.Result = new ForbidResult(); return; }
+        }
+        if (StaffPermissions.IsStaff(tenant.Role) && tenant.Role != "Manager" && controller is not ("Auth" or "StaffWork"))
+        {
+            var allowed = controller == "Operations" && StaffPermissions.CanUseOperation(tenant.Role, actionName);
+            if (!allowed) { c.Result = new ForbidResult(); return; }
+        }
+        if (StaffPermissions.IsStaff(tenant.Role) && method != "GET")
+        {
+            var action = route["action"]?.ToString();
+            if (action == "AddProperty")
+            {
+                c.Result = new ForbidResult();
+                return;
+            }
+        }
         if (method == "GET" || route["controller"]?.ToString() is not ("Operations" or "Crud" or "Floor"))
         {
             await next();

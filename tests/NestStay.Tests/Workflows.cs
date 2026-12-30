@@ -20,7 +20,7 @@ public class SqlFixture:WebApplicationFactory<Program>{
   return;
  }
  var sql=new SqlConnectionStringBuilder(Environment.GetEnvironmentVariable("ConnectionStrings__Default")??throw new Exception("Supply local SQL Server connection"));
- if(!new[]{"localhost,1433","localhost"}.Contains(sql.DataSource,StringComparer.OrdinalIgnoreCase))throw new Exception("Local SQL Server required");
+ if(!new[]{"localhost,1433","localhost","127.0.0.1,1433"}.Contains(sql.DataSource,StringComparer.OrdinalIgnoreCase))throw new Exception("Local SQL Server required");
  sql.InitialCatalog=name;
  b.UseEnvironment("Development").UseSetting("ConnectionStrings:Default",sql.ConnectionString);
  }
@@ -123,11 +123,14 @@ public class Workflows(SqlFixture api):IClassFixture<SqlFixture>{
          INSERT INTO "Residents" ("Name", "Phone", "RoomId", "Bed", "JoinedOn", "Rent", "Deposit", "Status",
              "Organization", "EmergencyContact", "Damage", "ApplyRent", "Refund", "TenantId")
              VALUES ('Current resident', '9000000000', 1, 2, '2025-01-01', 9000, 15000, 'Active', '', '', 0, 0, 0, 1);
+         INSERT INTO "Records" ("Module", "ResidentId", "DataJson", "Status", "RecordDate", "TenantId")
+             VALUES ('complaints', 1, {"{}"}, 'Open', '2025-01-01', 1);
          """);
      await db.Database.MigrateAsync();
      var resident = await db.Residents.IgnoreQueryFilters().SingleAsync();
      Assert.Equal(2, resident.Bed);
      Assert.Equal(15000m, resident.Deposit);
+     Assert.Equal(1, (await db.Records.IgnoreQueryFilters().SingleAsync()).PropertyId);
      var room = await db.Rooms.IgnoreQueryFilters().SingleAsync();
      Assert.Equal(room.Id, resident.RoomId);
      Assert.Equal("Auto", room.Layout);
@@ -235,6 +238,86 @@ public class Workflows(SqlFixture api):IClassFixture<SqlFixture>{
  Assert.Empty((await Call("properties")).AsArray());
  await Call("admin/properties/"+id,new{name="Wrong",location="X",gender="Men"},404,"PATCH");
  }}
+ [Fact]public async Task ManagerPropertyIsolation(){
+ await Login();
+ var me=await Call("auth/me");
+ var p=await Call("properties",new{name="Assigned "+Guid.NewGuid(),location="Hyderabad",gender="Men"},201);
+ var hidden=await Call("properties",new{name="Hidden "+Guid.NewGuid(),location="Hyderabad",gender="Men"},201);
+ var email="manager-"+Guid.NewGuid()+"@example.test";
+ var manager=await Call("staff-access",new{name="Property Manager",email,temporaryPassword="NestStay@123"},201);
+ var managerId=(int)manager["id"]!;
+ await Login(email);
+ await Call("properties",null,403);
+ await Call("auth/change-password",new{currentPassword="NestStay@123",newPassword="ManagerChanged@123"},204);
+ Assert.Empty((await Call("properties")).AsArray());
+ await Call("staff-access",null,403);
+ await Login();
+ await Call($"staff-access/{managerId}/properties",new[]{(int)p["id"]!},204,"PUT");
+ var auth=await Call("auth/login",new{email,password="ManagerChanged@123"});
+ client.DefaultRequestHeaders.Authorization=new("Bearer",auth["accessToken"]!.ToString());
+ var visible=(await Call("properties")).AsArray();
+ Assert.Single(visible);Assert.Equal((int)p["id"]!,(int)visible[0]!["id"]!);
+ Assert.Equal(1,(int)(await Call("dashboard"))["properties"]!);
+ await Call("admin/properties/"+hidden["id"],new{name="Denied",location="X",gender="Men"},404,"PATCH");
+ await Login();
+ await Call($"staff-access/{managerId}/properties",Array.Empty<int>(),204,"PUT");
+ client.DefaultRequestHeaders.Authorization=new("Bearer",auth["accessToken"]!.ToString());
+ Assert.Empty((await Call("properties")).AsArray());
+ }
+ [Theory]
+ [InlineData("Accountant","electricity,expenses","expenses")]
+ [InlineData("Receptionist","bookings,visitors,complaints,laundry","bookings")]
+ [InlineData("SecurityStaff","visitors","visitors")]
+ [InlineData("HousekeepingStaff","housekeeping,laundry","housekeeping")]
+ [InlineData("KitchenManager","menu,inventory","menu")]
+ [InlineData("MaintenanceStaff","complaints,inventory","complaints")]
+ public async Task DepartmentAccess(string role,string allowed,string module){
+ await Login();
+ var ownerToken=client.DefaultRequestHeaders.Authorization;
+ var property=await Call("properties",new{name="Role "+Guid.NewGuid(),location="Hyderabad",gender="Men"},201);
+ var hidden=await Call("properties",new{name="Hidden "+Guid.NewGuid(),location="Hyderabad",gender="Men"},201);
+ var email="staff-"+Guid.NewGuid()+"@example.test";
+ var account=await Call("staff-access",new{name="Department staff",email,temporaryPassword="NestStay@123",role},201);
+ var uid=(int)account["id"]!;var pid=(int)property["id"]!;
+ await Call($"staff-access/{uid}/properties",new[]{pid},204,"PUT");
+ var catalog=(await Call("catalog"))[module]!;
+ var fields=catalog["fields"]!.AsArray().ToDictionary(f=>f!.ToString(),f=>f!.ToString() switch {"date"=>today,"amount" or "quantity" or "previous" or "current" or "rate"=>"1",_=>"Test"});
+ var blocked=await Call("records/"+module,new{propertyId=(int)hidden["id"]!,data=fields},201);
+ var otherEmail="other-"+Guid.NewGuid()+"@example.test";
+ await Call("auth/signup",new{name="Other Owner",workspace="Other tenant",email=otherEmail,password="OtherOwner@123"},204);
+ var otherSession=await Call("auth/login",new{email=otherEmail,password="OtherOwner@123"});
+ client.DefaultRequestHeaders.Authorization=new("Bearer",otherSession["accessToken"]!.ToString());
+ var foreignProperty=await Call("properties",new{name="Other Property",location="Hyderabad",gender="Men"},201);
+ var foreignRecord=await Call("records/"+module,new{propertyId=(int)foreignProperty["id"]!,data=fields},201);
+ client.DefaultRequestHeaders.Authorization=ownerToken;
+ await Call($"staff-access/{uid}/properties",new[]{(int)foreignProperty["id"]!},400,"PUT");
+ var token=await Call("auth/login",new{email,password="NestStay@123"});
+ client.DefaultRequestHeaders.Authorization=new("Bearer",token["accessToken"]!.ToString());
+ await Call("staff-work",null,403);
+ await Call("auth/change-password",new{currentPassword="NestStay@123",newPassword="StaffChanged@123"},204);
+ var dashboard=await Call("staff-work");Assert.Single(dashboard["properties"]!.AsArray());
+ foreach(var name in new[]{"complaints","menu","electricity","visitors","laundry","housekeeping","inventory","expenses","bookings","notices","staff","vacating","transfers"}){
+ var canWrite=allowed.Split(',').Contains(name);
+ await Call("records/"+name,null,canWrite||name=="notices"?200:403);
+ if(!canWrite)await Call("records/"+name,new{propertyId=pid,data=fields},403);
+ }
+ Assert.Empty((await Call("records/"+module)).AsArray());
+ await Call("records/"+module,new{propertyId=(int)hidden["id"]!,data=fields},400);
+ await Call("records/"+module+"/"+blocked["id"],new{propertyId=pid,data=fields},404,"PUT");
+ await Call("records/"+module+"/"+foreignRecord["id"],new{propertyId=pid,data=fields},404,"PUT");
+ await Call("records/"+module,new{propertyId=(int)foreignProperty["id"]!,data=fields},400);
+ var created=await Call("records/"+module,new{propertyId=pid,data=fields},201);
+ Assert.Equal(pid,(int)created["propertyId"]!);
+ await Call("staff-access",null,403);await Call("residents",null,403);
+ await Call("invoices",null,role=="Accountant"?200:403);
+ client.DefaultRequestHeaders.Authorization=ownerToken;
+ await Call($"staff-access/{uid}/access",new{role="Owner",enabled=true},400,"PUT");
+ await Call($"staff-access/{uid}/access",new{role,enabled=false},204,"PUT");
+ client.DefaultRequestHeaders.Authorization=new("Bearer",token["accessToken"]!.ToString());
+ await Call("staff-work",null,401);
+ await Call("auth/refresh",new{refreshToken=token["refreshToken"]!.ToString()},401);
+ await Call("auth/login",new{email,password="StaffChanged@123"},401);
+ }
  [Fact]public async Task Branch(){
  await Login();
  var p=await Call("properties",new{name="Palm",location="Madhapur",gender="Men"},201);

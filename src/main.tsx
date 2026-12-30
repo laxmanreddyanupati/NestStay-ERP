@@ -4,6 +4,9 @@ import "@fontsource-variable/dm-sans";
 import "@fontsource-variable/fraunces";
 import "./styles.css";
 import FloorPlan, { OccupancyCharts } from "./FloorPlan";
+import StaffAccess from "./StaffAccess";
+import StaffPasswordGate from "./StaffPasswordGate";
+import StaffWorkspace from "./StaffWorkspace";
 import {
   request,
   login,
@@ -923,6 +926,7 @@ function App() {
   const [signed, setSigned] = useState(
     !!sessionStorage.getItem("neststay_token"),
   );
+  const ManagementWorkspace = ["Accountant", "Receptionist", "SecurityStaff", "HousekeepingStaff", "KitchenManager", "MaintenanceStaff"].includes(role) ? StaffWorkspace : Workspace;
   return signed ? (
     role === "Resident" ? (
       <ResidentPortal
@@ -938,7 +942,7 @@ function App() {
         }}
       />
     ) : (
-      <Workspace
+      <StaffPasswordGate><ManagementWorkspace
         logout={async () => {
           try {
             await request("auth/logout", "POST");
@@ -953,7 +957,7 @@ function App() {
             setRole("");
           }
         }}
-      />
+      /></StaffPasswordGate>
     )
   ) : (
     <Login
@@ -1063,6 +1067,8 @@ function Workspace({ logout }: { logout: () => void }) {
             <p>Loading workspace…</p>
           ) : page === "Overview" ? (
             <Overview data={data} go={go} />
+          ) : page === "Staff access" && data.canAudit ? (
+            <StaffAccess />
           ) : page === "Floor plan" ? (
             <FloorPlan
               data={data.dashboard.floorPlan}
@@ -1167,6 +1173,10 @@ function Overview({
         />
       </section>
       <OccupancyCharts data={d.floorPlan} />
+      <section className="kpis" aria-label="Admissions and departures">
+        <Kpi label="Today's admissions" value={String(d.todaysAdmissions)} trend="" note="India Standard Time" icon="users" tone="mint" />
+        <Kpi label="Upcoming checkouts" value={String(d.upcomingCheckouts)} trend="" note="Today through the next 7 days" icon="users" tone="saffron" />
+      </section>
       <div className="grid-main">
         <section className="card panel">
           <h2>Occupancy by property</h2>
@@ -1201,7 +1211,7 @@ function Overview({
             ["Payments", money(d.pendingDues) + " due"],
             ["Maintenance", open.length + " open"],
             ["Residents", residents.filter(active).length + " active"],
-            ...(data.canAudit ? [["Audit", "Activity history"]] : []),
+            ...(data.canAudit ? [["Audit", "Activity history"], ["Staff access", "Manager property access"]] : []),
           ].map(([p, v]) => (
             <button className="jump" key={p} onClick={() => go(p)}>
               {p}
@@ -1614,6 +1624,7 @@ function Editor({
       (key) => spec.fields.find((f) => f.key === key) ?? field(key, label(key)),
     );
     if (page === "Maintenance") fields.push(field("assignee", "Assignee"));
+    fields.unshift(field("propertyId", "Property"));
     if (page === "Move-outs" || page === "Electricity")
       fields.unshift(field("residentId", "Resident"));
   }
@@ -1705,7 +1716,7 @@ function Editor({
         "reference",
         "isAc",
       ].includes(key) &&
-      !(
+      !(isRecord && key === "propertyId" && data.canAudit) && !(
         key === "assignee" &&
         page === "Maintenance" &&
         row?.status !== "Assigned"
@@ -1820,11 +1831,12 @@ function Editor({
               : v;
       }
       if (isRecord && ["Add", "Edit"].includes(action)) {
-        const { residentId, ...payload } = body;
+        const { residentId, propertyId, ...payload } = body;
         if (!payload.assignee) delete payload.assignee;
         body = {
           data: payload,
           residentId: residentId ?? row?.residentId ?? null,
+          propertyId: propertyId ? Number(propertyId) : row?.propertyId ?? null,
           recordDate: row?.recordDate ?? today(),
         };
       }
