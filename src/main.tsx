@@ -7,6 +7,8 @@ import FloorPlan, { OccupancyCharts } from "./FloorPlan";
 import StaffAccess from "./StaffAccess";
 import StaffPasswordGate from "./StaffPasswordGate";
 import StaffWorkspace from "./StaffWorkspace";
+import ResidentServices, { ResidentDining, ResidentAmenities } from "./ResidentServices";
+import { MediaProvider, ResidentPhoto, OwnerGallery } from "./PropertyMedia";
 import {
   request,
   uploadFile,
@@ -14,6 +16,9 @@ import {
   login,
   clearSession,
   changePassword,
+  residentDocuments,
+  uploadResidentDocument,
+  downloadResidentDocument,
   type DashboardData,
 } from "./api";
 
@@ -358,6 +363,7 @@ const groups: [string, string[], IconName[]][] = [
       "Move-outs",
       "Transfers",
       "Daily Summary",
+      "Photo library",
     ],
     ["grid", "plan", "building", "building", "users", "calendar", "arrow", "arrow"],
   ],
@@ -496,6 +502,8 @@ function ResidentPortal({ logout }: { logout: () => void }) {
     [error, setError] = useState(""),
     [notice, setNotice] = useState(""),
     [mustChange, setMustChange] = useState<boolean>(),
+    [documents, setDocuments] = useState<any[]>([]),
+    [docBusy, setDocBusy] = useState(false),
     [revision, refresh] = useState(0);
   const [oldPassword, setOld] = useState(""),
     [newPassword, setNew] = useState("");
@@ -518,6 +526,7 @@ function ResidentPortal({ logout }: { logout: () => void }) {
     if (mustChange === false)
       return pollDashboard(residentSnapshot, setData, e => setError(e.message));
   }, [mustChange, revision]);
+  useEffect(() => { if (data?.profile?.id) residentDocuments(data.profile.id).then(setDocuments).catch(() => setDocuments([])); }, [data?.profile?.id, revision]);
   useEffect(() => {
     request<{ mustChangePassword: boolean }>("auth/me")
       .then((x) => {
@@ -576,6 +585,7 @@ function ResidentPortal({ logout }: { logout: () => void }) {
     );
   const pages = [
     "Home",
+    "Services",
     "My Profile",
     "My Room & Bed",
     "Rent & Payments",
@@ -590,7 +600,14 @@ function ResidentPortal({ logout }: { logout: () => void }) {
     "Announcements",
     "Vacating Requests",
     "Deposit Refund Status",
+    "My Documents",
+    "Housekeeping",
+    "Amenities",
   ];
+  const serviceCards = [["My Room & Bed", "Your room, bed and roommates", "🛏️"], ["Rent & Payments", "Balance, invoices and receipts", "◈"], ["Weekly Food Menu", "Meals, timings and feedback", "🍲"], ["Laundry Requests", "Pickup and delivery tracking", "✦"], ["Complaints", "Report and track repairs", "⚒"], ["Electricity Charges", "Usage and monthly charges", "⌁"], ["Visitor Requests", "Register an upcoming visitor", "♢"], ["My Documents", "Private verified documents", "▣"]];
+  const due = data?.invoices?.reduce((sum:number,i:any)=>sum+Number(i.balance||0),0) ?? 0;
+  const servicePage: Record<string,string> = {"Rent & Payments":"Payments","Payment History":"Payments","Electricity Charges":"Electricity",Complaints:"Maintenance","Laundry Requests":"Laundry",Housekeeping:"Housekeeping","Visitor Requests":"Visitors and Parcels","Vacating Requests":"Vacating"};
+  const submitDocument = async (e: React.FormEvent<HTMLFormElement>) => { e.preventDefault(); const form=e.currentTarget; const input=form.elements.namedItem("document") as HTMLInputElement; const type=(form.elements.namedItem("documentType") as HTMLSelectElement).value; if(!input.files?.[0]||!data?.profile?.id)return; setDocBusy(true); try { await uploadResidentDocument(data.profile.id,input.files[0],type); setNotice("Document uploaded securely"); form.reset(); setDocuments(await residentDocuments(data.profile.id)); } catch(e) { setError(e instanceof Error?e.message:"Upload failed"); } finally { setDocBusy(false); } };
   const linked =
     page === "Complaints"
       ? "complaints"
@@ -602,7 +619,7 @@ function ResidentPortal({ logout }: { logout: () => void }) {
             ? "visitors"
             : null;
   return (
-    <div className="app resident-app">
+    <MediaProvider><div className="app resident-app">
       <aside className="sidebar">
         <div className="brand">
           <span className="brand-mark">N</span>
@@ -680,7 +697,12 @@ function ResidentPortal({ logout }: { logout: () => void }) {
         {error && <p role="alert">{error}</p>}
         {!mustChange && (
           <section className="card panel">
-            <h2>{page}</h2>
+            {page === "Home" ? <ResidentHome data={data} due={due} cards={serviceCards} onNavigate={setPage} /> : <h2>{page}</h2>}
+            {page === "Services" && <div className="service-grid">{serviceCards.map(([name,desc,icon])=><button className="service-card" key={name} onClick={()=>setPage(name)}><span className="service-icon">{icon}</span><strong>{name}</strong><small>{desc}</small><span className="arrow">↗</span></button>)}</div>}
+            {data && servicePage[page] && <ResidentServices page={servicePage[page]} data={data} refresh={() => refresh(v => v + 1)} />}
+            {data && page === "Weekly Food Menu" && <ResidentDining menu={data.menu} refresh={() => refresh(v => v + 1)} />}
+            {data && page === "Amenities" && <ResidentAmenities amenities={data.amenities} />}
+            {page === "My Documents" && <section className="resident-documents"><div className="doc-summary"><div><span>Private document vault</span><strong>{documents.length} documents</strong><small>Only you and authorized property staff can access these files.</small></div><span className="secure-badge">🔒 Secure</span></div><form className="document-upload resident-upload" onSubmit={submitDocument}><select name="documentType" defaultValue="Supporting"><option>Photo</option><option>Identity</option><option>Agreement</option><option>Admission</option><option>Supporting</option></select><input name="document" type="file" accept="image/jpeg,image/png,application/pdf" required /><button className="primary" disabled={docBusy}>{docBusy?"Uploading…":"Upload securely"}</button></form><div className="resident-doc-list">{documents.length?documents.map(d=><article className="resident-doc" key={d.id}><span className="doc-icon">{d.contentType?.includes("pdf")?"PDF":"IMG"}</span><div><strong>{d.fileName}</strong><small>{d.documentType} · {(Number(d.sizeBytes)/1024).toFixed(0)} KB · {new Date(d.createdAt).toLocaleDateString("en-IN")}</small></div><span className={`doc-status ${String(d.status).toLowerCase()}`}>{d.status}</span><button onClick={()=>downloadResidentDocument(d.id).catch(e=>setError(e.message))}>Download</button></article>):<div className="empty-state"><h3>No documents yet</h3><p>Upload your identity document, agreement or supporting files here.</p></div>}</div></section>}
             {["Home", "My Profile"].includes(page) && (
               <dl>
                 {Object.entries(data?.profile ?? {}).map(([k, v]) => (
@@ -692,49 +714,11 @@ function ResidentPortal({ logout }: { logout: () => void }) {
               </dl>
             )}
             {page === "My Room & Bed" && (
-              <p>
+              <><ResidentPhoto kind="Room" targetId={data?.room.id} alt="Your room" className="resident-room-photo"/><p>
                 {data?.room.property}, {data?.room.location} · Room{" "}
                 {data?.room.number} · Bed {data?.room.bed} · Monthly rent{" "}
                 {money(data?.room.rent ?? 0)}
-              </p>
-            )}
-            {["Rent & Payments", "Payment History"].includes(page) && (
-              <table>
-                <thead>
-                  <tr>
-                    <th>Month</th>
-                    <th>Invoice</th>
-                    <th>Paid</th>
-                    <th>Balance</th>
-                    <th>Receipts</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data?.invoices.map((i: any) => (
-                    <tr key={i.id}>
-                      <td>{i.month}</td>
-                      <td>{money(i.amount)}</td>
-                      <td>{money(i.paid)}</td>
-                      <td>{money(i.balance)}</td>
-                      <td>
-                        {i.payments.map((p: any) => (
-                          <button
-                            key={p.id}
-                            onClick={() =>
-                              downloadReceipt(p.id).catch((e) =>
-                                setError(e.message),
-                              )
-                            }
-                          >
-                            {p.paidOn} · {money(p.amount)} · {p.method} ·
-                            Download PDF
-                          </button>
-                        ))}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+              </p></>
             )}
             {["Security Deposit", "Deposit Refund Status"].includes(page) && (
               <p>
@@ -774,24 +758,14 @@ function ResidentPortal({ logout }: { logout: () => void }) {
                 </table>
               </>
             )}
-            {page === "Electricity Charges" && (
-              <ResidentRecords rows={data?.electricity ?? []} />
-            )}
-            {page === "Weekly Food Menu" && (
-              <ResidentRecords rows={data?.menu ?? []} />
-            )}
+
+
             {page === "Announcements" && (
               <ResidentRecords rows={data?.announcements ?? []} />
             )}
-            {page === "Complaints" && (
-              <ResidentRecords rows={data?.complaints ?? []} />
-            )}
-            {page === "Laundry Requests" && (
-              <ResidentRecords rows={data?.laundry ?? []} />
-            )}
-            {page === "Vacating Requests" && (
-              <ResidentRecords rows={data?.vacating ?? []} />
-            )}
+
+
+
             {page === "Room Transfer Requests" && (
               <>
                 <ResidentRecords rows={data?.transfers ?? []} />
@@ -836,59 +810,17 @@ function ResidentPortal({ logout }: { logout: () => void }) {
                 </form>
               </>
             )}
-            {page === "Visitor Requests" && (
-              <ResidentRecords rows={data?.visitors ?? []} />
-            )}
-            {linked && (
-              <form className="fields" onSubmit={submit}>
-                {module !== "vacating" && (
-                  <label>
-                    Subject or visitor name
-                    <input
-                      value={subject}
-                      onChange={(e) => setSubject(e.target.value)}
-                      required
-                    />
-                  </label>
-                )}
-                {module === "complaints" && (
-                  <label>
-                    Priority
-                    <select
-                      value={priority}
-                      onChange={(e) => setPriority(e.target.value)}
-                    >
-                      {["Low", "Medium", "High"].map((v) => (
-                        <option key={v}>{v}</option>
-                      ))}
-                    </select>
-                  </label>
-                )}
-                <label>
-                  Date
-                  <input
-                    type="date"
-                    value={date}
-                    onChange={(e) => setDate(e.target.value)}
-                    required={module !== "complaints"}
-                  />
-                </label>
-                <label>
-                  {module === "visitors" ? "Contact phone" : "Details"}
-                  <input
-                    value={details}
-                    onChange={(e) => setDetails(e.target.value)}
-                    required
-                  />
-                </label>
-                <button className="primary">Submit request</button>
-              </form>
-            )}
+
+
           </section>
         )}
       </main>
-    </div>
+    </div></MediaProvider>
   );
+}
+function ResidentHome({data,due,cards,onNavigate}:{data:any,due:number,cards:string[][],onNavigate:(p:string)=>void}) {
+  const paid=data?.invoices?.reduce((s:number,i:any)=>s+Number(i.paid||0),0)??0;
+  return <div className="resident-home"><div className="resident-kpis"><div><small>Outstanding rent</small><strong>{money(due)}</strong><span>{due?"Payment due soon":"All caught up"}</span></div><div><small>Security deposit</small><strong>{money(Number(data?.deposit?.collected||0))}</strong><span>Held safely</span></div><div><small>Room status</small><strong>Active</strong><span>Bed {data?.room?.bed}</span></div></div><div className="home-section-heading"><div><p className="eyebrow">Your everyday essentials</p><h2>How can we help?</h2></div><button onClick={()=>onNavigate("Services")}>View all services ↗</button></div><div className="service-grid home-services">{cards.slice(0,6).map(([name,desc,icon])=><button className="service-card" key={name} onClick={()=>onNavigate(name)}><span className="service-icon">{icon}</span><strong>{name}</strong><small>{desc}</small><span className="arrow">↗</span></button>)}</div><div className="home-bottom"><div className="mini-card"><p className="eyebrow">Payment health</p><h3>{paid ? "You are on track" : "No payments yet"}</h3><p>{paid?`${money(paid)} paid across your invoices.`:"Your payment history will appear here."}</p><button onClick={()=>onNavigate("Payment History")}>View payment history</button></div><div className="mini-card warm"><p className="eyebrow">Need assistance?</p><h3>We’re here for you</h3><p>Raise a maintenance complaint or request housekeeping in seconds.</p><button onClick={()=>onNavigate("Complaints")}>Create a request ↗</button></div></div></div>;
 }
 function ResidentRecords({ rows }: { rows: any[] }) {
   if (!rows.length) return <p>No records yet.</p>;
@@ -1032,7 +964,7 @@ function Workspace({ logout }: { logout: () => void }) {
             <div className="nav-label">{group}</div>
             <nav>
               {names.map((p, i) =>
-                p === "Audit" && !data?.canAudit ? null : (
+                ["Audit", "Photo library"].includes(p) && !data?.canAudit ? null : (
                   <button
                     key={p}
                     className={p === page ? "active" : ""}
@@ -1083,6 +1015,8 @@ function Workspace({ logout }: { logout: () => void }) {
             <p>Loading workspace…</p>
           ) : page === "Overview" ? (
             <Overview data={data} go={go} />
+          ) : page === "Photo library" && data.canAudit ? (
+            <OwnerGallery properties={data.properties} rooms={data.rooms} />
           ) : page === "Staff access" && data.canAudit ? (
             <StaffAccess />
           ) : page === "Account activation" && data.canAudit ? (
@@ -1732,9 +1666,11 @@ function Editor({
     fields = catalog.fields.map(
       (key) => spec.fields.find((f) => f.key === key) ?? field(key, label(key)),
     );
+    if (page === "Food") fields.push(...["breakfast","lunch","dinner"].map(meal=>field(meal+"Time",label(meal)+" time","time")));
+    if (page === "Announcements") fields.push(field("category","Category"));
     if (page === "Maintenance") fields.push(field("assignee", "Assignee"));
     fields.unshift(field("propertyId", "Property"));
-    if (page === "Move-outs" || page === "Electricity")
+    if (["Move-outs","Electricity","Parcels","Housekeeping"].includes(page))
       fields.unshift(field("residentId", "Resident"));
   }
   if (action === "Edit" && page === "Residents") fields = contacts;
@@ -1811,7 +1747,7 @@ function Editor({
       choices = (data.dashboard.floorPlan.rooms.find(r => r.id === room?.id)?.beds ?? [])
         .filter(bed => bed.status === "Available")
         .map(bed => [String(bed.number), String(bed.number)]);
-    const required =
+    const required = !key.endsWith("Time") && !(page==="Announcements" && key==="category") && 
       ![
         "email",
         "organization",
@@ -1935,6 +1871,7 @@ function Editor({
       }
       if (isRecord && ["Add", "Edit"].includes(action)) {
         const { residentId, propertyId, ...payload } = body;
+        for(const key of ["breakfastTime","lunchTime","dinnerTime","category"]) if(!payload[key]) delete payload[key];
         if (!payload.assignee) delete payload.assignee;
         body = {
           data: payload,

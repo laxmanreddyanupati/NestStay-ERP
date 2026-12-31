@@ -12,10 +12,16 @@ public sealed class NestStayDbContext(DbContextOptions<NestStayDbContext> option
     public DbSet<BedHold> BedHolds => Set<BedHold>(); public DbSet<ResidentDocument> ResidentDocuments => Set<ResidentDocument>();
     public DbSet<BedEvent> BedEvents => Set<BedEvent>();
     public DbSet<PropertyMembership> PropertyMemberships => Set<PropertyMembership>();
+    public DbSet<PropertyPhoto> PropertyPhotos => Set<PropertyPhoto>();
     private bool RestrictProperties => tenant.Role is not ("Owner" or "SuperAdmin" or "Resident" or "");
     protected override void OnModelCreating(ModelBuilder b)
     {
         base.OnModelCreating(b);
+        b.Entity<PropertyPhoto>().HasQueryFilter(x => x.TenantId == tenant.TenantId && Properties.Any(p => p.Id == x.PropertyId));
+        b.Entity<PropertyPhoto>().HasOne<Property>().WithMany().HasForeignKey(x => x.PropertyId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<PropertyPhoto>().Property(x => x.Kind).HasMaxLength(16);
+        b.Entity<PropertyPhoto>().Property(x => x.Caption).HasMaxLength(120);
+        b.Entity<PropertyPhoto>().HasIndex(x => new { x.TenantId, x.PropertyId, x.Kind, x.TargetId });
         b.Entity<OperationalRecord>().HasOne<Property>().WithMany().HasForeignKey(x => x.PropertyId).OnDelete(DeleteBehavior.Restrict);
         b.Entity<OperationalRecord>().HasIndex(x => new { x.TenantId, x.PropertyId });
         b.Entity<PropertyMembership>().HasQueryFilter(x => x.TenantId == tenant.TenantId);

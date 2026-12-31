@@ -25,7 +25,7 @@ public sealed class ResidentDocumentsController(NestStayDbContext db, IConfigura
     [RequestSizeLimit(MaxFileBytes + 1024 * 1024)]
     public async Task<IActionResult> Upload(int residentId, [FromForm] IFormFile file, [FromForm] string documentType = "Supporting", [FromForm] string? notes = null)
     {
-        if (!await CanAccess(residentId, managementOnly: true)) return Forbid();
+        if (!await CanAccess(residentId)) return Forbid();
         if (file is null || file.Length == 0 || file.Length > MaxFileBytes || !Types.Contains(file.ContentType) || !Kinds.Contains(documentType)) return BadRequest("Only non-empty JPG, PNG or PDF files up to 10 MB are accepted.");
         var resident = await db.Residents.SingleOrDefaultAsync(x => x.Id == residentId);
         if (resident is null) return NotFound();
@@ -70,10 +70,11 @@ public sealed class ResidentDocumentsController(NestStayDbContext db, IConfigura
         var user = User.FindFirstValue(ClaimTypes.NameIdentifier);
         if (!int.TryParse(user, out var uid)) return false;
         if (IsManagement()) return await db.Residents.AnyAsync(x => x.Id == residentId);
-        return !managementOnly && User.IsInRole("Resident") && await db.Users.AnyAsync(x => x.Id == uid && x.ResidentId == residentId);
+        return !managementOnly && User.IsInRole("Resident") && await db.Users.AnyAsync(x => x.Id == uid && x.ResidentId == residentId && !x.MustChangePassword)
+            && await db.Residents.AnyAsync(x => x.Id == residentId && x.Status == "Active");
     }
     bool IsManagement() => User.IsInRole("Owner") || User.IsInRole("Manager") || User.IsInRole("SuperAdmin");
     int? CurrentUserId() => int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : null;
-    static bool ValidSignature(string type, byte[] b) => type switch { "application/pdf" => b.Length >= 5 && b[0] == 0x25 && b[1] == 0x50 && b[2] == 0x44 && b[3] == 0x46 && b[4] == 0x2D, "image/png" => b.Length >= 8 && b.Take(8).SequenceEqual(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }), "image/jpeg" => b.Length >= 3 && b[0] == 0xFF && b[1] == 0xD8 && b[2] == 0xFF, _ => false };
+    internal static bool ValidSignature(string type, byte[] b) => type switch { "application/pdf" => b.Length >= 5 && b[0] == 0x25 && b[1] == 0x50 && b[2] == 0x44 && b[3] == 0x46 && b[4] == 0x2D, "image/png" => b.Length >= 8 && b.Take(8).SequenceEqual(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }), "image/jpeg" => b.Length >= 3 && b[0] == 0xFF && b[1] == 0xD8 && b[2] == 0xFF, _ => false };
 }
 public sealed record DocumentVerification(string Status, string? Notes);

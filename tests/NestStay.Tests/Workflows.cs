@@ -25,7 +25,7 @@ public class SqlFixture:WebApplicationFactory<Program>{
  b.UseEnvironment("Development").UseSetting("ConnectionStrings:Default",sql.ConnectionString);
  }
 }
-public class Workflows : IDisposable {
+public partial class Workflows : IDisposable {
  readonly SqlFixture api = new();
  sealed class TestMailbox : HttpMessageHandler
  {

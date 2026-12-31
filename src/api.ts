@@ -62,6 +62,22 @@ export function clearSession(){
 export async function changePassword(currentPassword:string,newPassword:string){
   await request("auth/change-password","POST",{currentPassword,newPassword});
 }
+export async function residentDocuments(residentId:number){
+  return request<any[]>(`resident-documents/resident/${residentId}`);
+}
+export async function uploadResidentDocument(residentId:number,file:File,documentType:string,notes=""){
+  const token=sessionStorage.getItem("neststay_token");
+  const form=new FormData(); form.append("file",file); form.append("documentType",documentType); form.append("notes",notes);
+  const r=await fetch(base+`/api/resident-documents/resident/${residentId}`,{method:"POST",headers:{Authorization:"Bearer "+token},body:form});
+  if(!r.ok) throw Error(await r.text()||`Upload failed (${r.status})`);
+  return r.json();
+}
+export async function downloadResidentDocument(id:number){
+  const token=sessionStorage.getItem("neststay_token");
+  const r=await fetch(base+`/api/resident-documents/${id}/download`,{headers:{Authorization:"Bearer "+token}});
+  if(!r.ok) throw Error(`Document download failed (${r.status})`);
+  const blob=await r.blob(); const url=URL.createObjectURL(blob); const a=document.createElement("a"); a.href=url; a.download="resident-document"; a.click(); URL.revokeObjectURL(url);
+}
 export async function request<T = unknown>(
   path: string,
   method = "GET",

@@ -234,7 +234,7 @@ public static readonly Dictionary<string,Spec> Specs=new(){
 ["complaints"]=new("subject priority details".Split(' '),"Open|Assigned|In progress|Resolved".Split('|')),
 ["menu"]=new("day breakfast lunch dinner".Split(' '),"Draft|Published".Split('|')),
 ["electricity"]=new("room previous current rate date".Split(' '),"Recorded|Billed|Paid".Split('|')),
-["visitors"]=new("name resident phone date".Split(' '),"Requested|Checked in|Checked out".Split('|')),
+["visitors"]=new("name resident phone date".Split(' '),"Requested|Approved|Checked in|Checked out|Rejected".Split('|')),
 ["housekeeping"]=new("room subject assignee date".Split(' '),"Scheduled|In progress|Completed".Split('|')),
 ["laundry"]=new("subject date details".Split(' '),"Requested|Collected|Delivered".Split('|')),
 ["staff"]=new("name role phone salary".Split(' '),"Active|Inactive".Split('|')),
@@ -262,7 +262,7 @@ public async Task<IActionResult> SaveRecord(string module,RecordRequest r,[FromR
  }
  if(propertyId.HasValue&&!await db.Properties.AnyAsync(p=>p.Id==propertyId&&!p.IsArchived))return BadRequest("Choose an assigned active property.");
  if(!propertyId.HasValue&&!User.IsInRole("Owner")&&!User.IsInRole("SuperAdmin"))return BadRequest("Choose a property.");
- if(!Specs.TryGetValue(module,out var spec)||spec.Fields.Any(k=>!d.ContainsKey(k))||d.Any(p=>string.IsNullOrWhiteSpace(p.Value)||p.Value.Length>500||(!spec.Fields.Contains(p.Key)&&!(module=="complaints"&&p.Key=="assignee"))))return BadRequest("Check required fields");
+ if(!Specs.TryGetValue(module,out var spec)||spec.Fields.Any(k=>!d.ContainsKey(k))||d.Any(p=>string.IsNullOrWhiteSpace(p.Value)||p.Value.Length>500||(!spec.Fields.Contains(p.Key)&&!(module=="complaints"&&p.Key=="assignee")&&!(module=="menu"&&p.Key is "breakfastTime" or "lunchTime" or "dinnerTime" && TimeOnly.TryParseExact(p.Value,"HH:mm",out _))&&!(module=="notices"&&p.Key=="category"))))return BadRequest("Check required fields");
  if(r.ResidentId.HasValue&&!await db.Residents.AnyAsync(x=>x.Id==r.ResidentId&&x.Status=="Active")||module=="vacating"&&!r.ResidentId.HasValue)return BadRequest("Select active resident");
  var date=Today;
  if(d.ContainsKey("date")&&!DateOnly.TryParseExact(d["date"],"yyyy-MM-dd",out date))return BadRequest("Invalid date");
@@ -283,6 +283,7 @@ public async Task<IActionResult> SaveRecord(string module,RecordRequest r,[FromR
 public async Task<IActionResult> UpdateRecord(string module,int id,RecordUpdate r){
  var x=await db.Records.SingleOrDefaultAsync(a=>a.Module==module&&a.Id==id);if(x==null)return NotFound();
  if(!Specs.TryGetValue(module,out var spec)||!spec.Statuses.Contains(r.Status)||x.Status is "Archived" or "Completed"||Array.IndexOf(spec.Statuses,r.Status)<=Array.IndexOf(spec.Statuses,x.Status)&&module!="staff"&&module!="inventory")return BadRequest("Invalid transition");
+ if(module=="visitors" && (x.Status=="Rejected" || r.Status=="Rejected" && x.Status!="Requested"))return BadRequest("Invalid visitor decision.");
  if(r.Status=="Assigned"&&!JsonSerializer.Deserialize<Dictionary<string,string>>(x.DataJson)!.ContainsKey("assignee"))return BadRequest("Edit and assign staff first");
  if(module=="transfers"&&(x.Status!="Requested"||r.Status is not ("Approved" or "Rejected")))return Conflict("Transfer already reviewed or invalid decision");
  if (module == "transfers" && r.Status == "Approved")

@@ -507,6 +507,7 @@ export default function FloorPlan(props: FloorProps) {
           </button>
         </div>
       </div>
+      {!analytics && <p>Generated schematic layout based on room data. Room positions are illustrative and do not represent a measured building plan.</p>}
       {analytics ? <OccupancyCharts data={props.data} /> : <PlanView {...props} />}
     </div>
   );
