@@ -1,8 +1,10 @@
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.RateLimiting;
 using System.Text;
+using System.Diagnostics;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.AspNetCore.Identity;
 using NestStay.Application;
@@ -22,6 +24,7 @@ builder.Services.AddRateLimiter(options =>
     });
 });
 builder.Services.AddMemoryCache();
+builder.Services.AddSingleton<PerformanceMetrics>();
 builder.Logging.ClearProviders(); builder.Logging.AddConsole();
 var port=Environment.GetEnvironmentVariable("PORT");
 if(!string.IsNullOrWhiteSpace(port))builder.WebHost.UseUrls($"http://0.0.0.0:{port}");
@@ -42,12 +45,16 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJw
  var principal=context.Principal;
  if(principal is null){context.Fail("Missing identity");return;}
  var services=context.HttpContext.RequestServices;
+ var cache=services.GetRequiredService<Microsoft.Extensions.Caching.Memory.IMemoryCache>();
+ var cacheKey=$"session-valid:{principal.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value}:{principal.FindFirst("resident_session")?.Value ?? "initial"}";
+ if (cache.TryGetValue(cacheKey, out object? cached) && cached is true) return;
  var manager=services.GetRequiredService<UserManager<NestStay.Domain.AppUser>>();
  var user=await manager.GetUserAsync(principal);
  if(user==null||user.LockoutEnd>DateTimeOffset.UtcNow){context.Fail("Resident access inactive");return;}
  var version=await manager.GetAuthenticationTokenAsync(user,"NestStay","SessionVersion")??"initial";
  var issuedVersion = principal.FindFirst("resident_session")?.Value;
- if((string.IsNullOrEmpty(issuedVersion) ? "initial" : issuedVersion)!=version)context.Fail("Session revoked");
+ if((string.IsNullOrEmpty(issuedVersion) ? "initial" : issuedVersion)!=version){context.Fail("Session revoked");return;}
+ cache.Set(cacheKey, true, TimeSpan.FromSeconds(10));
 },OnAuthenticationFailed=c=>{Console.WriteLine($"JWT authentication failed: {c.Exception.Message}");return Task.CompletedTask;}};});
 builder.Services.AddAuthorization(); builder.Services.AddControllers(o=>o.Filters.Add<NestStay.Api.Mutation>()); builder.Services.AddEndpointsApiExplorer(); builder.Services.AddSwaggerGen();
 var allowedOrigins=(builder.Configuration["Cors:AllowedOrigin"]??"").Split(';',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries);
@@ -64,6 +71,7 @@ if (builder.Environment.IsDevelopment())
     if (warmup != null) builder.Services.Remove(warmup);
 }
 var app=builder.Build();
+app.Use(async (context, next) => { var started = Stopwatch.GetTimestamp(); try { await next(); } finally { var elapsed = (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds; context.RequestServices.GetRequiredService<PerformanceMetrics>().Observe(context.Request.Path, context.Response.StatusCode, elapsed); } });
 app.UseExceptionHandler(handler=>handler.Run(async ctx=>{
     var exception=ctx.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>()?.Error;
     var logger=ctx.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("NestStay.Api.Request");
@@ -71,7 +79,7 @@ app.UseExceptionHandler(handler=>handler.Run(async ctx=>{
     ctx.Response.StatusCode=500;
     await ctx.Response.WriteAsync("Unable to process request");
 }));
-app.UseSwagger(); app.UseSwaggerUI(); app.UseCors(); app.UseAuthentication(); app.UseAuthorization(); app.MapControllers(); app.MapGet("/health",()=>Results.Ok(new{status="ok",service="NestStay.Api"}));
+app.UseSwagger(); app.UseSwaggerUI(); app.UseCors(); app.UseAuthentication(); app.UseAuthorization(); app.MapControllers(); app.MapGet("/health",()=>Results.Ok(new{status="ok",service="NestStay.Api"})); app.MapGet("/metrics", (PerformanceMetrics metrics) => Results.Ok(new { process = new { cpuMs = Process.GetCurrentProcess().TotalProcessorTime.TotalMilliseconds, workingSetBytes = Process.GetCurrentProcess().WorkingSet64, threadCount = Process.GetCurrentProcess().Threads.Count }, endpoints = metrics.Snapshot().Select(x => new { path = x.Path, count = x.Count, errors = x.Errors, averageMs = Math.Round(x.AverageMs, 2), maxMs = x.MaxMs }) }));
 app.UseRateLimiter();
 app.MapGet("/ready", async (NestStayDbContext db, CancellationToken cancellationToken) =>
     await db.Database.CanConnectAsync(cancellationToken)

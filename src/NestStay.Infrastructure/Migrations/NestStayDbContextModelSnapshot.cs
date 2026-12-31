@@ -465,7 +465,7 @@ namespace NestStay.Infrastructure.Migrations
 
                     b.Property<string>("Module")
                         .IsRequired()
-                        .HasColumnType("nvarchar(max)");
+                        .HasColumnType("nvarchar(450)");
 
                     b.Property<int?>("PropertyId")
                         .HasColumnType("int");
@@ -478,7 +478,7 @@ namespace NestStay.Infrastructure.Migrations
 
                     b.Property<string>("Status")
                         .IsRequired()
-                        .HasColumnType("nvarchar(max)");
+                        .HasColumnType("nvarchar(450)");
 
                     b.Property<int>("TenantId")
                         .HasColumnType("int");
@@ -488,6 +488,10 @@ namespace NestStay.Infrastructure.Migrations
                     b.HasIndex("PropertyId");
 
                     b.HasIndex("TenantId", "PropertyId");
+
+                    b.HasIndex("TenantId", "Module", "Status", "RecordDate");
+
+                    b.HasIndex("TenantId", "ResidentId", "Module", "Status");
 
                     b.ToTable("Records");
                 });
@@ -529,6 +533,10 @@ namespace NestStay.Infrastructure.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("InvoiceId");
+
+                    b.HasIndex("TenantId", "InvoiceId");
+
+                    b.HasIndex("TenantId", "PaidOn");
 
                     b.ToTable("Payments");
                 });
@@ -606,6 +614,51 @@ namespace NestStay.Infrastructure.Migrations
                     b.ToTable("PropertyMemberships");
                 });
 
+            modelBuilder.Entity("NestStay.Domain.PropertyPhoto", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Caption")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("nvarchar(120)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetimeoffset")
+                        .HasDefaultValueSql("SYSUTCDATETIME()");
+
+                    b.Property<byte[]>("Jpeg")
+                        .IsRequired()
+                        .HasColumnType("varbinary(max)");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
+                    b.Property<int>("PropertyId")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("TargetId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("TenantId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PropertyId");
+
+                    b.HasIndex("TenantId", "PropertyId", "Kind", "TargetId");
+
+                    b.ToTable("PropertyPhotos");
+                });
+
             modelBuilder.Entity("NestStay.Domain.RefreshToken", b =>
                 {
                     b.Property<int>("Id")
@@ -623,14 +676,17 @@ namespace NestStay.Infrastructure.Migrations
 
                     b.Property<string>("TokenHash")
                         .IsRequired()
-                        .HasColumnType("nvarchar(max)");
+                        .HasColumnType("nvarchar(450)");
 
                     b.Property<int>("UserId")
                         .HasColumnType("int");
 
                     b.HasKey("Id");
 
-                    b.HasIndex("UserId");
+                    b.HasIndex("TokenHash")
+                        .IsUnique();
+
+                    b.HasIndex("UserId", "RevokedAt");
 
                     b.ToTable("RefreshTokens");
                 });
@@ -707,7 +763,7 @@ namespace NestStay.Infrastructure.Migrations
 
                     b.Property<string>("Status")
                         .IsRequired()
-                        .HasColumnType("nvarchar(max)");
+                        .HasColumnType("nvarchar(450)");
 
                     b.Property<int>("TenantId")
                         .HasColumnType("int");
@@ -719,6 +775,8 @@ namespace NestStay.Infrastructure.Migrations
                     b.HasIndex("TenantId", "RoomId", "Bed")
                         .IsUnique()
                         .HasFilter("[Status] = 'Active' AND [RoomId] IS NOT NULL AND [Bed] IS NOT NULL");
+
+                    b.HasIndex("TenantId", "Status", "JoinedOn");
 
                     b.ToTable("Residents");
                 });
@@ -1020,6 +1078,15 @@ namespace NestStay.Infrastructure.Migrations
                     b.HasOne("NestStay.Domain.AppUser", null)
                         .WithMany()
                         .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("NestStay.Domain.PropertyPhoto", b =>
+                {
+                    b.HasOne("NestStay.Domain.Property", null)
+                        .WithMany()
+                        .HasForeignKey("PropertyId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

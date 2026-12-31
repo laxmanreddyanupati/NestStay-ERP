@@ -8,6 +8,7 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "e2e": "playwright test"
+    ,"perf:k6": "docker run --rm --network host -v \"$PWD/performance:/scripts\" -e API_URL=http://127.0.0.1:5069 grafana/k6 run /scripts/k6-local.js"
   },
   "dependencies": {
     "@fontsource-variable/dm-sans": "^6.0.0",

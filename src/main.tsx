@@ -1,12 +1,13 @@
-import React, { useEffect, useState } from "react";
+import React, { lazy, Suspense, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "@fontsource-variable/dm-sans";
 import "@fontsource-variable/fraunces";
 import "./styles.css";
-import FloorPlan, { OccupancyCharts } from "./FloorPlan";
-import StaffAccess from "./StaffAccess";
+const FloorPlan = lazy(() => import("./FloorPlan"));
+const OccupancyCharts = lazy(() => import("./FloorPlan").then(m => ({ default: m.OccupancyCharts })));
+const StaffAccess = lazy(() => import("./StaffAccess"));
 import StaffPasswordGate from "./StaffPasswordGate";
-import StaffWorkspace from "./StaffWorkspace";
+const StaffWorkspace = lazy(() => import("./StaffWorkspace"));
 import ResidentServices, { ResidentDining, ResidentAmenities } from "./ResidentServices";
 import { MediaProvider, ResidentPhoto, OwnerGallery } from "./PropertyMedia";
 import {
@@ -92,7 +93,8 @@ if (resetParams.has("reset")) {
   history.replaceState(null, "", location.pathname + location.search);
 }
 type LoginMode = "login" | "signup" | "forgot" | "reset";
-function Login({ onSuccess }: { onSuccess: (role: string) => void }) {
+type SessionUser = { id: number; name: string; email: string; role: string; tenantId: number; mustChangePassword: boolean };
+function Login({ onSuccess }: { onSuccess: (user: SessionUser) => void }) {
   const [mode, setMode] = useState<LoginMode>(resetParams.has("reset") ? "reset" : "login");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
@@ -192,7 +194,7 @@ function Login({ onSuccess }: { onSuccess: (role: string) => void }) {
                 clearSession();
                 throw new Error("Choose the matching login option.");
               }
-              onSuccess(result.user.role);
+              onSuccess(result.user);
             } catch (error) {
               setError(error instanceof TypeError ? "Cannot reach the NestStay API." : error instanceof Error ? error.message : "Sign-in failed.");
             } finally {
@@ -874,8 +876,9 @@ function App() {
   const [signed, setSigned] = useState(
     !!sessionStorage.getItem("neststay_token"),
   );
+  const [sessionUser, setSessionUser] = useState<SessionUser>();
   const ManagementWorkspace = ["Accountant", "Receptionist", "SecurityStaff", "HousekeepingStaff", "KitchenManager", "MaintenanceStaff"].includes(role) ? StaffWorkspace : Workspace;
-  return signed ? (
+  return <Suspense fallback={<main className="content"><p role="status">Loading workspace…</p></main>}>{signed ? (
     role === "Resident" ? (
       <ResidentPortal
         logout={async () => {
@@ -890,7 +893,7 @@ function App() {
         }}
       />
     ) : (
-      <StaffPasswordGate><ManagementWorkspace
+      <StaffPasswordGate initialRequired={sessionUser?.mustChangePassword}><ManagementWorkspace
         logout={async () => {
           try {
             await request("auth/logout", "POST");
@@ -909,13 +912,14 @@ function App() {
     )
   ) : (
     <Login
-      onSuccess={(r) => {
-        sessionStorage.setItem("neststay_role", r);
-        setRole(r);
+      onSuccess={(user) => {
+        sessionStorage.setItem("neststay_role", user.role);
+        setSessionUser(user);
+        setRole(user.role);
         setSigned(true);
       }}
     />
-  );
+  )}</Suspense>;
 }
 function Workspace({ logout }: { logout: () => void }) {
   const [page, setPage] = useState("Overview"),
@@ -934,7 +938,13 @@ function Workspace({ logout }: { logout: () => void }) {
   }, [dark]);
   useEffect(() => {
     setError("");
-    return pollDashboard(snapshot, d => { setData(d); setError(""); }, e => setError(e.message));
+    let stopped = false;
+    const load = () => { if (!document.hidden && !stopped) void snapshot().then(d => { if (!stopped) { setData(d); setError(""); } }).catch(e => { if (!stopped) setError(e.message); }); };
+    load();
+    const timer = window.setInterval(load, 60_000);
+    const onVisibility = () => { if (!document.hidden) load(); };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => { stopped = true; window.clearInterval(timer); document.removeEventListener("visibilitychange", onVisibility); };
   }, [revision]);
   function go(p: string, add = false) {
     setPage(p);

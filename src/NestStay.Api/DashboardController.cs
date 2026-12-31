@@ -12,9 +12,9 @@ public sealed class DashboardController(NestStayDbContext db) : ControllerBase
     [HttpGet]
     public async Task<IActionResult> Get()
     {
-        var properties = await db.Properties.Where(p => !p.IsArchived).OrderBy(p => p.Name)
+        var properties = await db.Properties.AsNoTracking().Where(p => !p.IsArchived).OrderBy(p => p.Name)
             .Select(p => new { p.Id, p.Name, p.Location }).ToListAsync();
-        var rooms = await db.Rooms.Where(r => !r.IsArchived && !r.Property!.IsArchived)
+        var rooms = await db.Rooms.AsNoTracking().Where(r => !r.IsArchived && !r.Property!.IsArchived)
             .OrderBy(r => r.PropertyId).ThenBy(r => r.Floor).ThenBy(r => r.Position).ThenBy(r => r.Number)
             .Select(r => new
             {
@@ -22,7 +22,7 @@ public sealed class DashboardController(NestStayDbContext db) : ControllerBase
                 r.IsAc, r.Side, r.Position, r.Layout, r.Amenities, r.PhotosJson,
                 people = r.Residents.Where(x => x.Status == "Active").Select(x => new { x.Id, x.Name, x.Bed }).ToList(),
                 holds = db.BedHolds.Where(h => h.RoomId == r.Id).Select(h => new { h.Bed, h.Status, h.Note }).ToList()
-            }).AsSingleQuery().ToListAsync();
+            }).AsSplitQuery().ToListAsync();
         var planRooms = rooms.Select(r => new
         {
             r.Id, r.PropertyId, r.property, r.Number, r.Floor, r.Capacity, r.Rent, r.IsAc,
@@ -40,14 +40,15 @@ public sealed class DashboardController(NestStayDbContext db) : ControllerBase
         }).ToArray();
         var beds = planRooms.SelectMany(r => r.beds).ToArray();
         var occupied = beds.Count(b => b.status == "Occupied");
-        var rents = await db.Residents.Where(x => x.Status == "Active").Select(x => x.Rent).ToListAsync();
+        var activeResidents = await db.Residents.AsNoTracking().CountAsync(x => x.Status == "Active");
+        var expectedRent = await db.Residents.AsNoTracking().Where(x => x.Status == "Active").SumAsync(x => (decimal?)x.Rent) ?? 0m;
         var today = DateOnly.FromDateTime(DateTime.UtcNow.AddMinutes(330));
         var month = today.ToString("yyyy-MM");
         var checkoutLimit = today.AddDays(7);
         var todaysAdmissions = await db.Residents.CountAsync(r => r.JoinedOn == today);
         var upcomingCheckouts = await db.Residents.CountAsync(r => r.Status == "Active"
             && r.ExpectedVacating >= today && r.ExpectedVacating <= checkoutLimit);
-        var invoices = await db.Invoices.Select(i => new
+        var invoices = await db.Invoices.AsNoTracking().Select(i => new
         {
             balance = i.Amount - i.Payments.Sum(p => p.Amount)
         }).ToListAsync();
@@ -61,7 +62,7 @@ public sealed class DashboardController(NestStayDbContext db) : ControllerBase
             properties = properties.Count, rooms = rooms.Count, beds = beds.Length, occupied,
             available = beds.Count(b => b.status == "Available"),
             occupancy = beds.Length == 0 ? 0 : Math.Round(occupied * 100m / beds.Length, 1),
-            activeResidents = rents.Count, monthlyCollections, pendingDues,
+            activeResidents, monthlyCollections, pendingDues,
             todaysAdmissions, upcomingCheckouts,
             propertiesList = properties.Select(p =>
             {
@@ -69,8 +70,8 @@ public sealed class DashboardController(NestStayDbContext db) : ControllerBase
                 return new { p.Id, p.Name, p.Location, rooms = list.Count, beds = list.Sum(r => r.Capacity),
                     occupied = list.Sum(r => r.people.Count()) };
             }),
-            floorPlan = new { properties, rooms = planRooms, activeResidents = rents.Count,
-                expectedRent = rents.Sum(), outstanding = pendingDues }
+            floorPlan = new { properties, rooms = planRooms, activeResidents,
+                expectedRent, outstanding = pendingDues }
         });
     }
 

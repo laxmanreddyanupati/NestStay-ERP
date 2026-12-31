@@ -40,6 +40,13 @@ export async function login(email: string, password: string) {
 }
 
 let renewal: Promise<void> | undefined;
+const getCache = new Map<string, { expires: number; value: unknown }>();
+const getInFlight = new Map<string, Promise<unknown>>();
+const GET_TTL = 15_000;
+const cacheKey = (path: string) => `${sessionStorage.getItem("neststay_token") ?? "anonymous"}:${path}`;
+export function invalidateApiCache(prefix?: string) {
+  for (const key of getCache.keys()) if (!prefix || key.endsWith(`:${prefix}`) || key.includes(`:${prefix}?`)) getCache.delete(key);
+}
 async function rotate(){
   const refreshToken=sessionStorage.getItem("neststay_refresh");
   if(!refreshToken)return;
@@ -86,6 +93,15 @@ export async function request<T = unknown>(
 ): Promise<T> {
   const token=sessionStorage.getItem("neststay_token");
   if(path==="auth/logout")body={refreshToken:sessionStorage.getItem("neststay_refresh")};
+  const isGet = method === "GET" && !body;
+  const key = isGet ? cacheKey(path) : "";
+  if (isGet) {
+    const cached = getCache.get(key);
+    if (cached && cached.expires > Date.now()) return cached.value as T;
+    const pending = getInFlight.get(key);
+    if (pending) return pending as Promise<T>;
+  }
+  const run = async (): Promise<T> => {
   const r = await fetch(base + "/api/" + path, {
     method,
     headers: {
@@ -120,7 +136,14 @@ export async function request<T = unknown>(
             value?.title ||
             String(value || "Request failed " + r.status).slice(0, 250)),
     );
+  if (isGet) getCache.set(key, { value, expires: Date.now() + GET_TTL });
+  else invalidateApiCache();
   return value;
+  };
+  if (!isGet) return run();
+  const pending = run().finally(() => getInFlight.delete(key));
+  getInFlight.set(key, pending);
+  return pending;
 }
 
 export async function uploadFile<T = unknown>(path: string, file: File, fields: Record<string, string> = {}, onProgress?: (percent: number) => void): Promise<T> {

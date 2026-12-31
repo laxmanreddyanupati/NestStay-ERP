@@ -485,6 +485,10 @@ namespace NestStay.PostgresMigrations.Migrations
 
                     b.HasIndex("TenantId", "PropertyId");
 
+                    b.HasIndex("TenantId", "Module", "Status", "RecordDate");
+
+                    b.HasIndex("TenantId", "ResidentId", "Module", "Status");
+
                     b.ToTable("Records");
                 });
 
@@ -525,6 +529,10 @@ namespace NestStay.PostgresMigrations.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("InvoiceId");
+
+                    b.HasIndex("TenantId", "InvoiceId");
+
+                    b.HasIndex("TenantId", "PaidOn");
 
                     b.ToTable("Payments");
                 });
@@ -671,7 +679,10 @@ namespace NestStay.PostgresMigrations.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("UserId");
+                    b.HasIndex("TokenHash")
+                        .IsUnique();
+
+                    b.HasIndex("UserId", "RevokedAt");
 
                     b.ToTable("RefreshTokens");
                 });
@@ -760,6 +771,8 @@ namespace NestStay.PostgresMigrations.Migrations
                     b.HasIndex("TenantId", "RoomId", "Bed")
                         .IsUnique()
                         .HasFilter("\"Status\" = 'Active' AND \"RoomId\" IS NOT NULL AND \"Bed\" IS NOT NULL");
+
+                    b.HasIndex("TenantId", "Status", "JoinedOn");
 
                     b.ToTable("Residents");
                 });

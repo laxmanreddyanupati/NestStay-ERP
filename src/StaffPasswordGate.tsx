@@ -1,14 +1,14 @@
 import { useEffect, useState, type ReactNode, type FormEvent } from "react";
 import { request, changePassword } from "./api";
 
-export default function StaffPasswordGate({ children }: { children: ReactNode }) {
-  const [required, setRequired] = useState<boolean>();
+export default function StaffPasswordGate({ children, initialRequired }: { children: ReactNode; initialRequired?: boolean }) {
+  const [required, setRequired] = useState<boolean | undefined>(initialRequired);
   const [current, setCurrent] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
-  useEffect(() => { request<{ mustChangePassword: boolean }>("auth/me").then(u => setRequired(u.mustChangePassword)).catch(e => setError(e.message)); }, []);
+  useEffect(() => { if (initialRequired === undefined) request<{ mustChangePassword: boolean }>("auth/me").then(u => setRequired(u.mustChangePassword)).catch(e => setError(e.message)); }, [initialRequired]);
   async function submit(event: FormEvent) {
     event.preventDefault(); setError("");
     if (password !== confirm) { setError("Passwords do not match."); return; }

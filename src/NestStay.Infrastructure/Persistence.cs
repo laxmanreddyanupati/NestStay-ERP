@@ -24,6 +24,13 @@ public sealed class NestStayDbContext(DbContextOptions<NestStayDbContext> option
         b.Entity<PropertyPhoto>().HasIndex(x => new { x.TenantId, x.PropertyId, x.Kind, x.TargetId });
         b.Entity<OperationalRecord>().HasOne<Property>().WithMany().HasForeignKey(x => x.PropertyId).OnDelete(DeleteBehavior.Restrict);
         b.Entity<OperationalRecord>().HasIndex(x => new { x.TenantId, x.PropertyId });
+        b.Entity<OperationalRecord>().HasIndex(x => new { x.TenantId, x.Module, x.Status, x.RecordDate });
+        b.Entity<OperationalRecord>().HasIndex(x => new { x.TenantId, x.ResidentId, x.Module, x.Status });
+        b.Entity<Payment>().HasIndex(x => new { x.TenantId, x.InvoiceId });
+        b.Entity<Payment>().HasIndex(x => new { x.TenantId, x.PaidOn });
+        b.Entity<Resident>().HasIndex(x => new { x.TenantId, x.Status, x.JoinedOn });
+        b.Entity<RefreshToken>().HasIndex(x => x.TokenHash).IsUnique();
+        b.Entity<RefreshToken>().HasIndex(x => new { x.UserId, x.RevokedAt });
         b.Entity<PropertyMembership>().HasQueryFilter(x => x.TenantId == tenant.TenantId);
         b.Entity<PropertyMembership>().HasIndex(x => new { x.TenantId, x.UserId, x.PropertyId }).IsUnique();
         b.Entity<PropertyMembership>().HasOne<AppUser>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Restrict);
