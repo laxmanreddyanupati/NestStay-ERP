@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test'
+import {API} from './controls'
 test('Session renews once and logout revokes the replacement',async({page,request})=>{
  await page.goto('/')
  await page.getByRole('button',{name:'Sign in'}).click()
@@ -14,10 +15,11 @@ test('Session renews once and logout revokes the replacement',async({page,reques
  expect(rotations).toBe(1)
  const current=await page.evaluate(()=>sessionStorage.getItem('neststay_refresh'))
  expect(current!==old && !!current).toBeTruthy()
+ await page.getByRole('button',{name:'Account menu'}).click()
  await page.getByRole('button',{name:'Sign out'}).click()
  await expect(page.getByRole('button',{name:'Sign in'})).toBeVisible()
  for(const refreshToken of [old,current]){
- const response=await request.post('http://localhost:5050/api/auth/refresh',{data:{refreshToken}})
+ const response=await request.post(API+'auth/refresh',{data:{refreshToken}})
  expect(response.status()).toBe(401)
  }
 })

@@ -14,6 +14,11 @@ namespace NestStay.Infrastructure.Migrations
                 name: "IX_RefreshTokens_UserId",
                 table: "RefreshTokens");
 
+            // SQL Server cannot alter Status while the filtered bed-allocation index depends on it.
+            migrationBuilder.DropIndex(
+                name: "IX_Residents_TenantId_RoomId_Bed",
+                table: "Residents");
+
             migrationBuilder.AlterColumn<string>(
                 name: "Status",
                 table: "Residents",
@@ -21,6 +26,13 @@ namespace NestStay.Infrastructure.Migrations
                 nullable: false,
                 oldClrType: typeof(string),
                 oldType: "nvarchar(max)");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_Residents_TenantId_RoomId_Bed",
+                table: "Residents",
+                columns: new[] { "TenantId", "RoomId", "Bed" },
+                unique: true,
+                filter: "[Status] = 'Active' AND [RoomId] IS NOT NULL AND [Bed] IS NOT NULL");
 
             migrationBuilder.AlterColumn<string>(
                 name: "TokenHash",
@@ -114,6 +126,11 @@ namespace NestStay.Infrastructure.Migrations
                 name: "IX_Payments_TenantId_PaidOn",
                 table: "Payments");
 
+            // SQL Server cannot alter Status while the filtered bed-allocation index depends on it.
+            migrationBuilder.DropIndex(
+                name: "IX_Residents_TenantId_RoomId_Bed",
+                table: "Residents");
+
             migrationBuilder.AlterColumn<string>(
                 name: "Status",
                 table: "Residents",
@@ -121,6 +138,13 @@ namespace NestStay.Infrastructure.Migrations
                 nullable: false,
                 oldClrType: typeof(string),
                 oldType: "nvarchar(450)");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_Residents_TenantId_RoomId_Bed",
+                table: "Residents",
+                columns: new[] { "TenantId", "RoomId", "Bed" },
+                unique: true,
+                filter: "[Status] = 'Active' AND [RoomId] IS NOT NULL AND [Bed] IS NOT NULL");
 
             migrationBuilder.AlterColumn<string>(
                 name: "TokenHash",

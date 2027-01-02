@@ -1,4 +1,5 @@
-﻿import { test, expect } from "@playwright/test";
+import { test, expect } from "@playwright/test";
+import { shot, ui } from "./controls";
 test.beforeEach(async ({ page }) => {
   await page.goto("/");
   await page.getByRole("button", { name: "Sign in" }).click();
@@ -7,24 +8,23 @@ test.beforeEach(async ({ page }) => {
 test("Owner dashboard", async ({ page }) => {
   await page.screenshot({
     animations: "disabled",
-    path: "screenshots/overview.png",
+    path: shot("overview"),
   });
   await page.setViewportSize({ width: 375, height: 844 });
   const drawer = page.locator(".sidebar");
   await expect(drawer).toHaveCSS("box-shadow", "none");
   await page.screenshot({
     animations: "disabled",
-    path: "screenshots/mobile.png",
+    path: shot("mobile"),
     fullPage: true,
   });
   await page.getByLabel("Open menu").click();
   await expect(drawer).not.toHaveCSS("box-shadow", "none");
-  await page.screenshot({ animations: "disabled", path: "screenshots/mobile-menu.png" });
+  await page.screenshot({ animations: "disabled", path: shot("mobile-menu") });
   await page.getByRole("button", { name: "Residents", exact: true }).click();
   await expect(page.getByRole("table")).toBeVisible();
 });
 
-import {ui} from "./controls";
 test("Branch, room, admission, partial receipt, settlement and archive", async ({
   page,
 }) => {
@@ -86,7 +86,7 @@ test("Branch, room, admission, partial receipt, settlement and archive", async (
   await input("damage").fill("50");
   await expect(input("refund")).toHaveValue("749.75");
   await expect(page.locator("#editor .tools")).toContainText("Refund ₹749.75");
-  await page.screenshot({ path: "screenshots/checkout.png" });
+  await page.screenshot({ path: shot("checkout") });
   await save({}, "Confirm checkout");
   await page.getByRole("searchbox").fill(name);
   await expect(page.locator("tbody")).toContainText("Checked out");
@@ -117,7 +117,7 @@ test("Complaint assignment, status, archive and audit filters", async ({
   await page.getByPlaceholder("Action").fill("Archive");
   await page.getByPlaceholder("Module").fill("complaints");
   await expect(page.locator("tbody")).toContainText(/complaints/i);
-  await page.screenshot({ path: "screenshots/audit.png" });
+  await page.screenshot({ path: shot("audit") });
 });
 test("Notices publish and lock", async ({ page }) => {
   const { button, go, save, act } = ui(page);
@@ -177,6 +177,7 @@ test("Operations navigation, theme and logout", async ({ page }) => {
   }
   await button("Toggle theme").click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await button("Account menu").click();
   await button("Sign out").click();
   await expect(button("Sign in")).toBeVisible();
 });

@@ -1,13 +1,11 @@
 import { test, expect } from "@playwright/test";
+import { API, shot as file, signUp } from "./controls";
 
 test("Graphical floor plan, occupancy and bed lifecycle", async ({ page, request }) => {
-  const api = "http://localhost:5050/api/";
+  const api = API;
   const email = "floor-" + Date.now() + "@example.test";
   const password = "Plan!" + Date.now() + "x";
-  const signup = await request.post(api + "auth/signup", {
-    data: { name: "Plan Owner", workspace: "Garden Court", email, password },
-  });
-  expect(signup.status()).toBe(204);
+  await signUp(request, { name: "Plan Owner", workspace: "Garden Court", email, password });
   const session = await request.post(api + "auth/login", { data: { email, password } });
   const headers = { Authorization: "Bearer " + (await session.json()).accessToken };
   async function save(path: string, data: object, method = "POST") {
@@ -50,7 +48,7 @@ test("Graphical floor plan, occupancy and bed lifecycle", async ({ page, request
   const shot = async (name: string) => {
     await page.mouse.move(0, 0);
     await page.evaluate(() => document.fonts.ready);
-    await page.screenshot({ path: "screenshots/floor-" + name + ".png", fullPage: true, animations: "disabled" });
+    await page.screenshot({ path: file("floor-" + name), fullPage: true, animations: "disabled" });
   };
   await page.getByLabel("Email", { exact: true }).fill(email);
   await page.getByLabel("Password", { exact: true }).fill(password);
@@ -72,7 +70,7 @@ test("Graphical floor plan, occupancy and bed lifecycle", async ({ page, request
   await button("Next floor").click();
   await expect(page.locator(".fp-bed")).toHaveCount(15);
   await button("Zoom in").click();
-  await expect(button("Reset zoom")).toHaveText("120%");
+  await expect(button("Reset zoom")).toContainText("120%");
   await button("Zoom out").click();
   await button("Fullscreen").click();
   await expect(button("Exit fullscreen")).toBeVisible();

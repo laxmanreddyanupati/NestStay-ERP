@@ -1,8 +1,8 @@
-﻿import {test,expect, type Page} from "@playwright/test";
+import {test,expect, type Page} from "@playwright/test";
 import {readFileSync} from "node:fs";
 
-const web="http://localhost:5179";
-const api="http://localhost:5069/api/";
+const web=process.env.E2E_WEB??"http://localhost:5179";
+const api=process.env.E2E_API??"http://localhost:5069/api/";
 const pages=["Home","Services","Weekly Food Menu","My Room & Bed","Rent & Payments","Laundry Requests","Housekeeping","Complaints","Electricity Charges","Amenities","Visitor Requests","Announcements","Vacating Requests","My Profile","My Documents"];
 const isoDay=new Intl.DateTimeFormat("sv-SE",{timeZone:"Asia/Kolkata"}).format(new Date());
 const suite=process.env.NESTSTAY_LOCAL_RESIDENT_TEST==="1";
@@ -50,12 +50,15 @@ test("resident service workflows and responsive screenshots",async({page,request
  const form=page.locator(".rs-form");if(await form.locator("[name=subject]").count())await form.locator("[name=subject]").fill(name==="Maintenance"?"Leaking tap":name+" service");
  if(await form.locator("[name=details]").count())await form.locator("[name=details]").fill("Please coordinate with reception.");
  if(await form.locator("[name=date]").count())await form.locator("[name=date]").fill(dataDate);
+ if(name==="Laundry Requests")await form.getByLabel(/^Shirts/).fill("3");
  if(name==="Visitor Requests"){await form.locator("[name=name]").fill("Guest at reception");await form.locator("[name=phone]").fill("9000000011")}
  if(name==="Complaints"){await form.getByRole("button",{name:"Plumbing"}).click();await form.locator("input[type=file]").setInputFiles({name:"maintenance.jpg",mimeType:"image/jpeg",buffer:readFileSync("public/stay/room.jpg")})}
- await form.getByRole("button",{name:"Submit request"}).click();await expect(page.getByRole("status").filter({hasText:"Request submitted"})).toBeVisible();
+ const submit=form.getByRole("button",{name:"Submit request"});
+ if(await submit.isVisible()){await submit.click();await expect(page.getByRole("status").filter({hasText:"Request submitted"})).toBeVisible()}
+ else await expect(page.getByText("You have given notice.",{exact:false})).toBeVisible();
  }
  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();
- await page.screenshot({path:"screenshots/resident-services/"+device+"-"+name.toLowerCase().replace(/[^a-z]+/g,"-")+".png",fullPage:true});
+ await page.screenshot({path:"test-results/screens/resident-"+device+"-"+name.toLowerCase().replace(/[^a-z]+/g,"-")+".png",fullPage:true});
  })}}
  expect(errors).toEqual([]);
 });

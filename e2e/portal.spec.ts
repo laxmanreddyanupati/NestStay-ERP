@@ -1,11 +1,13 @@
 import { test, expect } from "@playwright/test";
-import { ui } from "./controls";
+import { mail, ui } from "./controls";
 
 const residentInbox = process.env.NESTSTAY_E2E_RESIDENT_EMAIL;
 
 test("Owner emails resident login details; residents can only sign in", async ({
   page,
   browser,
+  request,
+  baseURL,
 }) => {
   test.skip(!residentInbox, "Set NESTSTAY_E2E_RESIDENT_EMAIL to a deliverable test inbox.");
   const { go, save, act, button, input } = ui(page);
@@ -47,10 +49,21 @@ test("Owner emails resident login details; residents can only sign in", async ({
   await expect(page.getByText("Resident login details emailed successfully")).toBeVisible();
 
   const resident = await browser.newPage();
-  await resident.goto("http://localhost:5173");
+  await resident.goto(baseURL!);
   await resident.getByRole("button", { name: "Resident Login" }).click();
   await expect(resident.getByText(/Your PG owner will email your login details/)).toBeVisible();
   await expect(resident.getByRole("button", { name: "Resident sign up" })).toHaveCount(0);
-  await expect(resident.getByRole("button", { name: "Sign in" })).toBeVisible();
+  await expect(resident.getByRole("button", { name: "Sign in", exact: true })).toBeVisible();
+  const messages = await mail(request, email);
+  expect(messages).toHaveLength(2);
+  const password = messages[1].text.match(/Temporary password: (\S+)/)![1];
+  await resident.getByLabel("Email", { exact: true }).fill(email);
+  await resident.getByLabel("Password", { exact: true }).fill(password);
+  await resident.getByRole("button", { name: "Sign in", exact: true }).click();
+  await resident.getByLabel("Temporary password", { exact: true }).fill(password);
+  await resident.getByLabel("New password", { exact: true }).fill("ResidentNew@123");
+  await resident.getByLabel("Confirm password", { exact: true }).fill("ResidentNew@123");
+  await resident.getByRole("button", { name: "Save password" }).click();
+  await expect(resident.getByRole("heading", { name: "Hello, Portal" })).toBeVisible();
   await resident.close();
 });

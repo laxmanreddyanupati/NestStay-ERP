@@ -1,11 +1,13 @@
 services:
   - type: web
     name: neststay-erp-api
+    # A push does not deploy by itself. Back up, migrate, then deploy from the dashboard. See DEPLOYMENT_GUIDE.md.
+    autoDeployTrigger: "off"
     runtime: docker
     plan: free
     dockerfilePath: ./src/NestStay.Api/Dockerfile
     dockerContext: .
-    healthCheckPath: /health
+    healthCheckPath: /ready
     envVars:
       - key: ASPNETCORE_ENVIRONMENT
         value: Production
@@ -21,17 +23,47 @@ services:
         sync: false
       - key: Mail__From
         sync: false
+      # Migrations are a step of their own. A deploy with pending migrations stops, and the previous version keeps running.
+      - key: Database__AutoMigrate
+        value: "false"
+      # Render's proxy adds the caller's address, which the sign-in and rate limits need.
+      - key: ForwardedHeaders__Enabled
+        value: "true"
       - key: DemoProvisioning__Enabled
         value: "false"
 
   - type: web
     name: neststay-erp-web
+    autoDeployTrigger: "off"
     runtime: static
     buildCommand: npm ci && npm run build
     staticPublishPath: ./dist
     envVars:
       - key: VITE_API_URL
         value: https://neststay-erp-api.onrender.com
+    # The same headers as deploy/headers.conf, with the API's own address.
+    headers:
+      - path: /*
+        name: Content-Security-Policy
+        value: "default-src 'self'; script-src 'self' https://checkout.razorpay.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' https://neststay-erp-api.onrender.com https://api.razorpay.com https://lumberjack.razorpay.com; frame-src https://api.razorpay.com https://checkout.razorpay.com; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+      - path: /*
+        name: Strict-Transport-Security
+        value: max-age=31536000
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: X-Frame-Options
+        value: DENY
+      - path: /*
+        name: Referrer-Policy
+        value: no-referrer
+      - path: /*
+        name: Permissions-Policy
+        value: camera=(self), microphone=(), geolocation=()
+      - path: /assets/*
+        name: Cache-Control
+        value: public, max-age=31536000, immutable
     routes:
       - type: rewrite
         source: /*

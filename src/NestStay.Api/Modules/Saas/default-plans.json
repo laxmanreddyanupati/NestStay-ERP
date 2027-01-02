@@ -1,0 +1,22 @@
+[
+  {
+    "key": "trial", "name": "Free trial", "tagline": "Try NestStay with your own property", "trialDays": 14, "published": true,
+    "terms": { "properties": 2, "beds": 100, "staff": 10, "storageMb": 500, "notifications": 500, "automations": null, "modules": ["*"], "features": ["advanced-automation", "advanced-reports"], "support": "Standard" }
+  },
+  {
+    "key": "starter", "name": "Starter", "tagline": "For one property that is getting organised", "published": false,
+    "terms": { "properties": 1, "beds": 50, "staff": 3, "storageMb": 2048, "notifications": 1000, "automations": 5, "modules": ["bookings", "registration", "website", "online-payments", "food", "security"], "features": [], "support": "Standard" }
+  },
+  {
+    "key": "professional", "name": "Professional", "tagline": "For a growing property with a team", "published": false,
+    "terms": { "properties": 3, "beds": 200, "staff": 15, "storageMb": 10240, "notifications": 5000, "automations": null, "modules": ["*"], "features": ["advanced-automation"], "support": "Standard" }
+  },
+  {
+    "key": "business", "name": "Business", "tagline": "For several properties under one brand", "published": false,
+    "terms": { "properties": 10, "beds": 1000, "staff": 60, "storageMb": 51200, "notifications": 25000, "automations": null, "modules": ["*"], "features": ["advanced-automation", "advanced-reports", "white-label", "priority-support"], "support": "Priority" }
+  },
+  {
+    "key": "enterprise", "name": "Enterprise", "tagline": "For large operators with their own requirements", "published": false,
+    "terms": { "properties": null, "beds": null, "staff": null, "storageMb": null, "notifications": null, "automations": null, "modules": ["*"], "features": ["*"], "support": "Dedicated" }
+  }
+]

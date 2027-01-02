@@ -1,15 +1,38 @@
-.env
-.env.*
-!.env.example
-**/bin/
-**/obj/
+# Dependencies and build output
 node_modules/
 dist/
+bin/
+obj/
+*.tsbuildinfo
+
+# Test and load-test output
 test-results/
 test-results-final/
 playwright-report/
+performance/results/
+performance/k6-local-results.json
 coverage/
+
+# Secrets, local data and backups. Never commit these.
+.env
+.env.*
+!.env.example
+/backups/
+secrets.json
+*.dump
+*.bak
+*.pfx
+App_Data/
+
+# Local tools and logs
 *.log
-*.db
-*.sqlite
-*.sqlite3
+.vs/
+.idea/
+# A separate git worktree kept inside this folder
+.hotfix/
+
+# Saved output of a mistyped git command
+e deployment configuration*
+
+# A damaged, unused image. Anything under public/ is published with the site.
+public/residence/

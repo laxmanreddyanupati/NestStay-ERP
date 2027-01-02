@@ -1,5 +1,7 @@
 # NestStay ERP performance and scalability plan
 
+> Superseded by [IMPLEMENTATION_TRACKER.md](IMPLEMENTATION_TRACKER.md). Kept for history.
+
 ## Goal and safety boundary
 
 Improve local performance and verify behavior for 1, 5, 10, 15, 25, 50, and 100 concurrent synthetic users. Use only disposable local SQL/PostgreSQL data and local API/frontend services. Do not stress Render/Neon production, deploy, purchase infrastructure, push code, or change production records.

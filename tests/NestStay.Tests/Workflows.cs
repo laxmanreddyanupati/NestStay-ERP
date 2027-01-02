@@ -11,18 +11,36 @@ using NestStay.Domain;
 using NestStay.Infrastructure;
 public class SqlFixture:WebApplicationFactory<Program>{
  readonly string name="NestStay_Tests_"+Guid.NewGuid().ToString("N");
+ readonly string files=Path.Combine(Path.GetTempPath(),"neststay-test-files");
+ bool copied;
+ // Each test class instance owns a database. Remove it afterwards so runs leave nothing behind.
+ protected override void Dispose(bool disposing){
+  if(disposing)try{using var scope=Services.CreateScope();scope.ServiceProvider.GetRequiredService<NestStayDbContext>().Database.EnsureDeleted();}catch(Exception error){Console.WriteLine("Test database was not removed: "+error.Message);}
+  base.Dispose(disposing);
+ }
  protected override void ConfigureWebHost(IWebHostBuilder b){
- if(Environment.GetEnvironmentVariable("NESTSTAY_TEST_PROVIDER")=="PostgreSQL"){
-  var pg=new NpgsqlConnectionStringBuilder(Environment.GetEnvironmentVariable("NESTSTAY_TEST_CONNECTION")??throw new Exception("Supply disposable local PostgreSQL connection"));
+ b.UseSetting("Automation:Enabled","false");
+ b.UseSetting("Storage:LocalRoot",files);
+ if(Environment.GetEnvironmentVariable("NESTSTAY_TEST_PROVIDER")!="SqlServer"){
+  var pg=new NpgsqlConnectionStringBuilder(Environment.GetEnvironmentVariable("NESTSTAY_TEST_CONNECTION")??"Host=127.0.0.1;Port=55432;Username=postgres;Password=localtest;Database=postgres");
   if(pg.Host is not ("localhost" or "127.0.0.1"))throw new Exception("Local PostgreSQL required for integration tests");
   pg.Database=name.ToLowerInvariant();
+  // With one connection, a request that holds it and asks for a second one waits until it fails. Production uses a small pool.
+  if(int.TryParse(Environment.GetEnvironmentVariable("NESTSTAY_TEST_POOL"),out var pool)){pg.MaxPoolSize=pool;pg.Timeout=20;}
+  // A copy of an already migrated, empty database, when the script made one. Migrating again for every test takes most of the time.
+  if(Environment.GetEnvironmentVariable("NESTSTAY_TEST_TEMPLATE")is{Length:>0}template&&!copied){
+   copied=true;
+   var server=new NpgsqlConnectionStringBuilder(pg.ConnectionString){Database="postgres"};
+   using var connection=new NpgsqlConnection(server.ConnectionString);connection.Open();
+   using var copy=new NpgsqlCommand($"CREATE DATABASE \"{pg.Database}\" TEMPLATE \"{template}\"",connection){CommandTimeout=120};copy.ExecuteNonQuery();
+  }
   b.UseEnvironment("Development").UseSetting("Database:Provider","PostgreSQL").UseSetting("ConnectionStrings:Default",pg.ConnectionString);
   return;
  }
  var sql=new SqlConnectionStringBuilder(Environment.GetEnvironmentVariable("ConnectionStrings__Default")??throw new Exception("Supply local SQL Server connection"));
  if(!new[]{"localhost,1433","localhost","127.0.0.1,1433"}.Contains(sql.DataSource,StringComparer.OrdinalIgnoreCase))throw new Exception("Local SQL Server required");
  sql.InitialCatalog=name;
- b.UseEnvironment("Development").UseSetting("ConnectionStrings:Default",sql.ConnectionString);
+ b.UseEnvironment("Development").UseSetting("Database:Provider","SqlServer").UseSetting("ConnectionStrings:Default",sql.ConnectionString);
  }
 }
 public partial class Workflows : IDisposable {
@@ -55,14 +73,20 @@ public partial class Workflows : IDisposable {
      var email = $"signup-{Guid.NewGuid():N}@example.com";
      var password = "Original@1234";
      var signup = new { name = "Test Owner", workspace = "Test PG", email, password };
-     (await http.PostAsJsonAsync("/api/auth/signup", signup)).EnsureSuccessStatusCode();
+    var signupResponse = await http.PostAsJsonAsync("/api/auth/signup", signup);
+    Assert.Equal(202, (int)signupResponse.StatusCode);
+    await Until(() => mailbox.Texts.Any(text => text.Contains("#signup=")), "sign-up message is sent");
+    var signupLink = mailbox.Texts.Single(text => text.Contains("#signup=")).Split('\n').Single(line => line.StartsWith("https://portal.example.com/#signup="));
+    var signupToken = Uri.UnescapeDataString(signupLink["https://portal.example.com/#signup=".Length..].Trim());
+    Assert.Equal(200, (int)(await http.PostAsJsonAsync("/api/auth/signup/confirm", new { token = signupToken, password })).StatusCode);
      var login = await http.PostAsJsonAsync("/api/auth/login", new { email, password });
      var session = await login.Content.ReadFromJsonAsync<JsonObject>();
      http.DefaultRequestHeaders.Authorization = new("Bearer", session!["accessToken"]!.ToString());
      var dashboard = await http.GetFromJsonAsync<JsonObject>("/api/dashboard");
      Assert.Equal(0, dashboard!["residents"]?.GetValue<int>() ?? dashboard["activeResidents"]!.GetValue<int>());
      (await http.PostAsJsonAsync("/api/auth/forgot-password", new { email })).EnsureSuccessStatusCode();
-     var link = mailbox.Text.Split('\n').Single(line => line.StartsWith("https://portal.example.com/#reset="));
+    await Until(() => mailbox.Texts.Any(text => text.Contains("#reset=")), "password reset message is sent");
+    var link = mailbox.Texts.Last(text => text.Contains("#reset=")).Split('\n').Single(line => line.StartsWith("https://portal.example.com/#reset="));
      var query = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(new Uri(link).Fragment[1..]);
      var reset = new { id = int.Parse(query["id"].ToString()), token = query["reset"].ToString(), password = "Updated@1234" };
      (await http.PostAsJsonAsync("/api/auth/reset-password", reset)).EnsureSuccessStatusCode();
@@ -197,7 +221,7 @@ public partial class Workflows : IDisposable {
  Assert.Equal("Resident",auth["user"]!["role"]!.ToString());
  client.DefaultRequestHeaders.Authorization=new("Bearer",auth["accessToken"]!.ToString());
  var me=await Call("auth/me");Assert.True((bool)me["mustChangePassword"]!);
- await Call("resident/dashboard",null,404);
+ await Call("resident/dashboard",null,403);await Call("notifications",null,403);
  await Call("auth/change-password",new{currentPassword="Resident@123",newPassword="ResidentChanged@123"},204);
  await Call("resident/dashboard");await Call("dashboard",null,403);await Call("residents",null,403);await Call("admin/audit",null,403);
  var complaint=await Call("resident/requests/complaints",new{data=new{subject="Tap leak",priority="High",details="Bathroom"}},201);
@@ -228,6 +252,7 @@ public partial class Workflows : IDisposable {
      }
      await using var db = new NestStayDbContext(options.Options,
          scope.ServiceProvider.GetRequiredService<NestStay.Application.ITenantContext>());
+     try {
      await db.Database.MigrateAsync(source.Database.IsNpgsql() ? "InitialPostgres" : "ResidentPortal");
      await db.Database.ExecuteSqlInterpolatedAsync($"""
          INSERT INTO "Properties" ("Name", "Location", "Gender", "TenantId", "IsArchived")
@@ -251,6 +276,7 @@ public partial class Workflows : IDisposable {
      var entry = await db.BedEvents.IgnoreQueryFilters().SingleAsync();
      Assert.Equal(resident.Id, entry.ResidentId);
      Assert.Equal(resident.Bed, entry.Bed);
+     } finally { await db.Database.EnsureDeletedAsync(); }
  }
  [Fact]
  public async Task FloorPlanLifecycle()
@@ -327,7 +353,7 @@ public partial class Workflows : IDisposable {
  await Call("residents/1/stay",null,403);
  await Call("rooms/1/beds/2",new { status="Inactive",note="",previousStatus="Available",previousNote="" },403,"PUT");
  await Call("dashboard",null,403);await Call("residents",null,403);await Call("admin/audit",null,403);
- if((bool)auth["user"]!["mustChangePassword"]!)await Call("resident/dashboard",null,404);
+ if((bool)auth["user"]!["mustChangePassword"]!)await Call("resident/dashboard",null,403);
  }
  [Fact]public async Task Rotation(){
  var refreshToken=await Login();await Call("auth/me");
@@ -347,6 +373,7 @@ public partial class Workflows : IDisposable {
  var email=role+"@other.local";
  Assert.True((await users.CreateAsync(new AppUser{Email=email,UserName=email,TenantId=t.Id,Role=role},"NestStay@123")).Succeeded);
  if(role=="Resident"){await Call("auth/login",new{email,password="NestStay@123"},401);continue;}
+ await NestStay.Api.Modules.Saas.SaasSetup.Prepare(db);
  await Login(email);
  Assert.Empty((await Call("admin/audit"))["items"]!.AsArray());
  Assert.Empty((await Call("properties")).AsArray());
@@ -385,6 +412,7 @@ public partial class Workflows : IDisposable {
  [InlineData("HousekeepingStaff","housekeeping,laundry","housekeeping")]
  [InlineData("KitchenManager","menu,inventory","menu")]
  [InlineData("MaintenanceStaff","complaints,inventory","complaints")]
+ [InlineData("Warden","complaints,visitors,incidents,housekeeping,laundry,parcels","visitors")]
  public async Task DepartmentAccess(string role,string allowed,string module){
  await Login();
  var ownerToken=client.DefaultRequestHeaders.Authorization;
@@ -395,7 +423,7 @@ public partial class Workflows : IDisposable {
  var uid=(int)account["id"]!;var pid=(int)property["id"]!;
  await Call($"staff-access/{uid}/properties",new[]{pid},204,"PUT");
  var catalog=(await Call("catalog"))[module]!;
- var fields=catalog["fields"]!.AsArray().ToDictionary(f=>f!.ToString(),f=>f!.ToString() switch {"date"=>today,"amount" or "quantity" or "previous" or "current" or "rate"=>"1",_=>"Test"});
+ var fields=catalog["fields"]!.AsArray().ToDictionary(f=>f!.ToString(),f=>f!.ToString() switch {"date"=>today,"amount" or "quantity" or "previous" or "current" or "rate"=>"1","priority"=>"High",_=>"Test"});
  var blocked=await Call("records/"+module,new{propertyId=(int)hidden["id"]!,data=fields},201);
  var otherEmail="other-"+Guid.NewGuid()+"@example.test";
  await Call("auth/signup",new{name="Other Owner",workspace="Other tenant",email=otherEmail,password="OtherOwner@123"},204);

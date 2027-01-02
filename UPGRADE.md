@@ -1,5 +1,7 @@
 # Enterprise upgrade progress
 
+> Superseded by [IMPLEMENTATION_TRACKER.md](IMPLEMENTATION_TRACKER.md). Kept for history.
+
 This records the initial source audit and subsequent implementation increments, not certification of production readiness. Changes remain local until deployment approval. Later increment sections supersede the initial baseline below.
 
 ## Initial audit evidence

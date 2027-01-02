@@ -1,20 +1,22 @@
 import { test, expect } from "@playwright/test";
+import { API, signUp, ui } from "./controls";
 
 for (const [role, module, fields] of [
   ["Accountant", "Expenses", { category: "Maintenance", subject: "Supplies", amount: "100", date: "2026-12-30" }],
   ["Receptionist", "Bookings", { name: "Visitor", phone: "9000000000", property: "Test House", sharing: "Double", date: "2026-12-30" }],
-  ["SecurityStaff", "Visitors", { name: "Visitor", resident: "Resident", phone: "9000000000", date: "2026-12-30" }],
+  ["SecurityStaff", "Visitors", { name: "Visitor", resident: "Resident", phone: "9000000000" }],
   ["HousekeepingStaff", "Housekeeping", { room: "101", subject: "Clean room", assignee: "Housekeeper", date: "2026-12-30" }],
-  ["KitchenManager", "Menu", { day: "Monday", breakfast: "Idli", lunch: "Rice", dinner: "Chapati" }],
-  ["MaintenanceStaff", "Complaints", { subject: "Leaking tap", priority: "High", details: "Bathroom tap" }],
+  ["KitchenManager", "Food", { day: "Monday", breakfast: "Idli", lunch: "Rice", dinner: "Chapati" }],
+  ["MaintenanceStaff", "Maintenance", { subject: "Leaking tap", priority: "High", details: "Bathroom tap" }],
+  ["Warden", "Visitors", { name: "Visitor", resident: "Resident", phone: "9000000000" }],
 ] as const) {
   test(`${role} uses its property-scoped workspace`, async ({ page, request }) => {
-    const api = "http://localhost:5050/api/";
+    const api = API;
     const suffix = `${role}-${Date.now()}`;
     const owner = `${suffix}@example.test`;
     const email = `staff-${suffix}@example.test`;
     const password = "StaffBrowser@123";
-    expect((await request.post(api + "auth/signup", { data: { name: "Owner", workspace: "Role Tests", email: owner, password } })).status()).toBe(204);
+    await signUp(request, { name: "Owner", workspace: "Role Tests", email: owner, password });
     const session = await (await request.post(api + "auth/login", { data: { email: owner, password } })).json();
     const headers = { Authorization: `Bearer ${session.accessToken}` };
     const property = await (await request.post(api + "properties", { headers, data: { name: "Test House", location: "Hyderabad", gender: "Co-living" } })).json();
@@ -30,16 +32,36 @@ for (const [role, module, fields] of [
     await page.getByRole("button", { name: "Save password" }).click();
     await expect(page.getByRole("heading", { name: "Assigned properties" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Staff access", exact: true })).toHaveCount(0);
-    await page.getByRole("button", { name: module, exact: true }).click();
-    await page.locator('select[name="propertyId"]').selectOption(String(property.id));
-    for (const [key, value] of Object.entries(fields)) await page.locator(`input[name="${key}"]`).fill(value);
-    await page.getByRole("button", { name: "Save record", exact: true }).click();
-    await expect(page.getByRole("status")).toContainText("Record saved");
-    await expect(page.locator("article")).toHaveCount(1);
-    await page.getByRole("button", { name: /^Mark / }).last().click();
-    await expect(page.getByRole("status")).toContainText("Status updated");
+    const { go, button, fill, act } = ui(page);
+    await go(module);
+    await button("Add new").click();
+    await fill({ propertyId: "Test House", ...fields });
+    await button("Save").click();
+    await expect(page.getByRole("status").filter({ hasText: "Saved successfully" })).toBeVisible();
+    await expect(page.locator("tbody tr")).toHaveCount(1);
+    if (module === "Visitors") {
+      // The gate has one button for the next step instead of a list of statuses.
+      await expect(page.locator("tbody")).toContainText("Checked in");
+      await button("Check out Visitor").click();
+      await expect(page.getByRole("status").filter({ hasText: "Visitor: checked out" })).toBeVisible();
+      await page.reload();
+      await go(module);
+      await button("All visits").click();
+      await expect(page.locator("tbody tr")).toHaveCount(1);
+      await expect(page.locator("tbody")).toContainText("Checked out");
+      return;
+    }
+    const first = Object.values(fields)[0];
+    await act(first, "Status");
+    // Every step offered must be accepted, including the last one in the list.
+    const options = await page.locator('#editor [name="status"] option:not([value=""])').allTextContents();
+    expect(options.length).toBeGreaterThan(0);
+    await page.locator('#editor [name="status"]').selectOption(options.at(-1)!);
+    await button("Save").click();
+    await expect(page.getByRole("status").filter({ hasText: "Status updated" })).toBeVisible();
     await page.reload();
-    await page.getByRole("button", { name: module, exact: true }).click();
-    await expect(page.locator("article")).toHaveCount(1);
+    await go(module);
+    await expect(page.locator("tbody tr")).toHaveCount(1);
+    await expect(page.locator("tbody")).toContainText(options.at(-1)!);
   });
 }

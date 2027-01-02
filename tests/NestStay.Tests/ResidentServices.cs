@@ -39,7 +39,7 @@ public partial class Workflows
         var draftPhoto = await Upload("Menu", menuId);
         var auth = await Call("auth/login", new {email="resident@neststay.local",password="Resident@123"});
         client.DefaultRequestHeaders.Authorization = new("Bearer", auth["accessToken"]!.ToString());
-        Assert.Empty((await Call("property-photos")).AsArray());
+        await Call("property-photos", null, 403);
         await Call("auth/change-password",new {currentPassword="Resident@123",newPassword="ResidentChanged@123"},204);
         var visible = (await Call("property-photos")).AsArray().Select(p => (int)p!["id"]!).ToArray();
         Assert.Contains(sharedPhoto, visible); Assert.Contains(ownRoomPhoto, visible);

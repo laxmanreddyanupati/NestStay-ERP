@@ -31,3 +31,10 @@ screenshots
 *.mdf
 *.ldf
 *.bak
+
+# Database dumps and locally stored uploads must never enter the build context
+*.dump
+**/App_Data
+backups
+performance
+.hotfix

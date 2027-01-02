@@ -1,0 +1,132 @@
+# NestStay on one Linux server. DEPLOYMENT_GUIDE.md explains every step.
+#
+#   deploy/release.sh 1.0.0                                                     build, back up, migrate and start
+#   docker compose -f docker-compose.prod.yml --env-file .env.production ps     what is running
+#
+# Only Nginx can be reached from outside. The database is on a network without internet access. Nothing migrates the
+# database by itself: the "migrate" service does that once, when deploy/release.sh asks for it.
+name: neststay
+
+x-logs: &logs
+  driver: json-file
+  options: { max-size: 10m, max-file: "5" }
+
+x-safe: &safe
+  restart: unless-stopped
+  logging: *logs
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+x-api: &api
+  image: neststay-api:${RELEASE:?}
+  env_file: [{ path: "${ENV_FILE:-.env.production}", required: true }]
+  environment: &settings
+    ASPNETCORE_ENVIRONMENT: Production
+    Database__Provider: PostgreSQL
+    ConnectionStrings__Default: Host=${DATABASE_HOST:-db};Port=${DATABASE_PORT:-5432};Database=${DATABASE_NAME:-neststay};Username=${DATABASE_USER:-neststay_app};Password=${DATABASE_PASSWORD:?};Maximum Pool Size=${DATABASE_POOL:-10}${DATABASE_OPTIONS:-}
+    Database__AutoMigrate: "false"
+    Jwt__Key: ${JWT_KEY:?}
+    Cors__AllowedOrigin: https://${SITE_DOMAIN:?}
+    ForwardedHeaders__Enabled: "true"
+    DemoProvisioning__Enabled: "false"
+    Storage__Provider: ${STORAGE_PROVIDER:-Local}
+    Storage__LocalRoot: /data/${FILES_FOLDER:-files}
+    Storage__Persistent: "true"
+    Backup__StatusFile: /status/last-backup
+    App__Release: ${RELEASE:?}
+  read_only: true
+  tmpfs: [/tmp]
+  networks: [inside, outside]
+
+services:
+  db:
+    <<: *safe
+    image: postgres:17-alpine
+    # jit=off: compiling a query takes longer than running it for the short queries of this app. See PERFORMANCE_REPORT.md.
+    command: [postgres, -c, max_connections=100, -c, "shared_buffers=${POSTGRES_SHARED_BUFFERS:-256MB}", -c, jit=off, -c, log_min_duration_statement=1000, -c, log_parameter_max_length=0]
+    environment: { POSTGRES_PASSWORD: "${POSTGRES_ADMIN_PASSWORD:?}", APP_PASSWORD: "${DATABASE_PASSWORD:?}", APP_DATABASE: "${DATABASE_NAME:-neststay}" }
+    volumes: [database:/var/lib/postgresql/data, ./deploy/init-db.sh:/docker-entrypoint-initdb.d/10-neststay.sh:ro]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    shm_size: 256m
+    networks: [inside]
+    healthcheck: { test: [CMD-SHELL, "pg_isready -U postgres -h 127.0.0.1"], interval: 10s, timeout: 5s, retries: 12, start_period: 60s, start_interval: 1s }
+    deploy: { resources: { limits: { memory: "${DATABASE_MEMORY:-1g}", cpus: "${DATABASE_CPUS:-2}", pids: 300 } } }
+    stop_grace_period: 1m
+
+  # Applies new migrations and exits. It never runs with "up".
+  migrate:
+    <<: [*api, *safe]
+    profiles: [migrate]
+    command: [--migrate]
+    restart: "no"
+    environment: { <<: *settings, Database__AutoMigrate: "true" }
+    depends_on: { db: { condition: service_healthy, required: false } }
+
+  api:
+    <<: [*api, *safe]
+    build: { context: ., dockerfile: src/NestStay.Api/Dockerfile }
+    volumes: [files:/data, status:/status:ro]
+    depends_on: { db: { condition: service_healthy, required: false } }
+    deploy: { resources: { limits: { memory: "${API_MEMORY:-1g}", cpus: "${API_CPUS:-2}", pids: 300 } } }
+    # Lets a job or a message that has started finish.
+    stop_grace_period: 40s
+
+  web:
+    <<: *safe
+    image: neststay-web:${RELEASE:?}
+    build:
+      context: .
+      dockerfile: deploy/web.Dockerfile
+      args: { VITE_API_URL: "https://${SITE_DOMAIN:?}", VITE_LANDING: "${VITE_LANDING:-}" }
+    environment: { SITE_DOMAIN: "${SITE_DOMAIN:?}" }
+    ports: ["${HTTP_BIND:-80}:80", "${HTTPS_BIND:-443}:443"]
+    volumes: ["${CERTIFICATES:-/etc/letsencrypt}:/etc/letsencrypt:ro", "${ACME_WEBROOT:-/var/www/certbot}:/var/www/certbot:ro"]
+    cap_add: [CHOWN, NET_BIND_SERVICE, SETGID, SETUID]
+    read_only: true
+    tmpfs: [/tmp, /run, /var/cache/nginx, /etc/nginx/conf.d]
+    networks: [outside]
+    depends_on: { api: { condition: service_healthy } }
+    healthcheck: { test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1/healthz"], interval: 30s, timeout: 5s, retries: 3, start_period: 30s, start_interval: 1s }
+    deploy: { resources: { limits: { memory: 256m, cpus: "1", pids: 100 } } }
+
+  # An encrypted copy of the database, the files and the settings every night. See BACKUP_AND_RECOVERY.md.
+  backup:
+    <<: *safe
+    image: neststay-backup:${RELEASE:?}
+    build: { context: deploy, dockerfile: backup.Dockerfile }
+    environment: &backup
+      PGHOST: ${DATABASE_HOST:-db}
+      PGPORT: ${DATABASE_PORT:-5432}
+      PGUSER: ${DATABASE_ADMIN:-postgres}
+      PGPASSWORD: ${POSTGRES_ADMIN_PASSWORD:?}
+      DATABASE_NAME: ${DATABASE_NAME:-neststay}
+      FILES_FOLDER: ${FILES_FOLDER:-files}
+      APP_ROLE: ${DATABASE_USER:-neststay_app}
+      BACKUP_PASSPHRASE: ${BACKUP_PASSPHRASE:?}
+      BACKUP_AT: ${BACKUP_AT:-20:30}
+      BACKUP_KEEP: ${BACKUP_KEEP:-14}
+      BACKUP_KEEP_MONTHS: ${BACKUP_KEEP_MONTHS:-12}
+    volumes: ["${BACKUP_FOLDER:-./backups}:/backups", files:/data:ro, status:/status, "${ENV_FILE:-.env.production}:/config/env.production:ro"]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+    networks: [inside]
+    depends_on: { db: { condition: service_healthy, required: false } }
+    deploy: { resources: { limits: { memory: 512m, cpus: "1", pids: 100 } } }
+
+  # Puts a backup into a new database and a new folder. Nothing that exists is touched.
+  restore:
+    image: neststay-backup:${RELEASE:?}
+    profiles: [restore]
+    entrypoint: [/scripts/restore.sh]
+    environment: *backup
+    volumes: ["${BACKUP_FOLDER:-./backups}:/backups:ro", files:/data]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+    security_opt: ["no-new-privileges:true"]
+    networks: [inside]
+    depends_on: { db: { condition: service_healthy, required: false } }
+
+networks:
+  inside: { internal: true }
+  outside: {}
+
+volumes: { database: {}, files: {}, status: {} }

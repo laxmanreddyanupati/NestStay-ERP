@@ -1,6 +1,15 @@
-@NestStay.Api_HostAddress = http://localhost:5200
+@api = http://localhost:5050
 
-GET {{NestStay.Api_HostAddress}}/weatherforecast/
-Accept: application/json
+### Is the API running, and can it reach its database?
+GET {{api}}/ready
 
-###
+### Sign in with the local demo owner, then paste the token below
+POST {{api}}/api/auth/login
+Content-Type: application/json
+
+{ "email": "owner@neststay.local", "password": "NestStay@123" }
+
+### Owner dashboard
+@token = paste-token-here
+GET {{api}}/api/dashboard
+Authorization: Bearer {{token}}
